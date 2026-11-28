@@ -10,14 +10,14 @@ export interface AccentSwatch {
 }
 
 export const ACCENT_SWATCHES: AccentSwatch[] = [
-  { id: 'peacock-cyan', name: 'Peacock Cyan', hex: '#06B6D4' },
+  { id: 'royal-purple', name: 'Royal Purple', hex: '#6D28D9' },
+  { id: 'cyan-glow', name: 'Electric Cyan', hex: '#06B6D4' },
   { id: 'saffron-gold', name: 'Saffron Gold', hex: '#F59E0B' },
   { id: 'emerald-raag', name: 'Emerald Raag', hex: '#10B981' },
-  { id: 'royal-indigo', name: 'Royal Indigo', hex: '#6366F1' },
   { id: 'crimson-rose', name: 'Crimson Rose', hex: '#F43F5E' },
 ];
 
-export const DEFAULT_ACCENT_COLOR = '#06B6D4';
+export const DEFAULT_ACCENT_COLOR = '#6D28D9';
 
 export function normalizeThemeMode(mode?: string): 'amoled' | 'light' | 'system' {
   if (mode === 'light') return 'light';
@@ -46,7 +46,7 @@ function parseHexToRgb(hex: string): { r: number; g: number; b: number } {
       : cleaned;
   const num = parseInt(full, 16);
   if (Number.isNaN(num) || full.length !== 6) {
-    return { r: 6, g: 182, b: 212 };
+    return { r: 109, g: 40, b: 217 };
   }
   return {
     r: (num >> 16) & 255,

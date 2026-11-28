@@ -1,4 +1,4 @@
-export type LanguageCode = 'en' | 'hi' | 'ta' | 'gu' | 'mr' | 'pa';
+export type LanguageCode = 'en' | 'hi' | 'ta' | 'gu' | 'mr' | 'pa' | 'bn';
 
 export type TabType = 'songs' | 'playlists' | 'folders' | 'artists' | 'albums' | 'favorites';
 

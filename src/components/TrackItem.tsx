@@ -60,8 +60,8 @@ export const TrackItem: React.FC<TrackItemProps> = ({
           onError={() => setImgError(true)}
         />
       ) : (
-        <div className="w-full h-full bg-[#050505] flex items-center justify-center">
-          <RaagLogo size={density === 'grid' ? 76 : 42} contained={false} />
+        <div className="w-full h-full bg-[#F8F7FC] flex items-center justify-center">
+          <RaagLogo size={density === 'grid' ? 88 : 44} contained={false} />
         </div>
       )}
 

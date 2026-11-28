@@ -460,7 +460,7 @@ export const NowPlayingSheet: React.FC<NowPlayingSheetProps> = ({
                         onError={() => setImgErr(true)}
                       />
                     ) : (
-                      <div className="w-full h-full bg-[#050505] flex items-center justify-center">
+                      <div className="w-full h-full bg-[#F8F7FC] flex items-center justify-center">
                         <RaagLogo size={76} animated={isPlaying} contained={false} />
                       </div>
                     )}
@@ -715,17 +715,17 @@ export const NowPlayingSheet: React.FC<NowPlayingSheetProps> = ({
                   onError={() => setImgErr(true)}
                 />
               ) : (
-                <div className="w-full h-full bg-[#050505] border border-white/10 flex flex-col items-center justify-center relative overflow-hidden">
+                <div className="w-full h-full bg-[#F8F7FC] border border-[#E5DFFB] flex flex-col items-center justify-center relative overflow-hidden">
                   <div
                     className="pointer-events-none absolute inset-0"
                     style={{
                       background: isPlaying
-                        ? 'radial-gradient(circle at 50% 45%, rgba(245,158,11,0.14) 0%, rgba(255,255,255,0.03) 45%, transparent 72%)'
-                        : 'radial-gradient(circle at 50% 45%, rgba(255,255,255,0.05) 0%, transparent 70%)',
+                        ? 'radial-gradient(circle at 50% 45%, rgba(109,40,217,0.16) 0%, rgba(139,92,246,0.06) 48%, transparent 74%)'
+                        : 'radial-gradient(circle at 50% 45%, rgba(109,40,217,0.08) 0%, transparent 72%)',
                     }}
                   />
                   <RaagLogo
-                    size={144}
+                    size={156}
                     animated={isPlaying}
                     withWordmark
                     contained={false}

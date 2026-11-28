@@ -275,7 +275,7 @@ export const CompactTrackHeader: React.FC<CompactTrackHeaderProps> = ({
 
   return (
     <div className="px-5 pt-[calc(env(safe-area-inset-top,0px)+14px)] pb-4 flex items-center gap-3.5 select-none">
-      <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0 bg-[#050505] border border-white/10 flex items-center justify-center shadow-md">
+      <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0 bg-[#F8F7FC] border border-[#E5DFFB] flex items-center justify-center shadow-md">
         {track.coverArt && !imgErr ? (
           <img
             src={track.coverArt}

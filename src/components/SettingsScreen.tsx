@@ -152,10 +152,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const languagesList: { code: LanguageCode; name: string }[] = [
     { code: 'en', name: 'English' },
     { code: 'hi', name: 'हिंदी (Hindi)' },
+    { code: 'pa', name: 'ਪੰਜਾਬੀ (Punjabi)' },
+    { code: 'bn', name: 'বাংলা (Bengali)' },
+    { code: 'mr', name: 'मराठी (Marathi)' },
     { code: 'ta', name: 'தமிழ் (Tamil)' },
     { code: 'gu', name: 'ગુજરાતી (Gujarati)' },
-    { code: 'mr', name: 'मराठी (Marathi)' },
-    { code: 'pa', name: 'ਪੰਜਾਬੀ (Punjabi)' },
   ];
 
   return (
@@ -903,7 +904,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </span>
           </div>
           <p className="text-xs text-zinc-300 leading-relaxed">
-            <strong>Raag Player</strong> is an offline, mobile-first player featuring the signature minimalist Tanpura emblem, sleek matte-black interface, 10-band Web Audio hardware EQ, and Over-The-Air (OTA) live bundle updates.
+            <strong>Raag Player</strong> is an offline, mobile-first player featuring the Royal Purple Stag emblem, sleek adaptive interface, 10-band Web Audio hardware EQ, and Over-The-Air (OTA) live bundle updates.
           </p>
           <div className="p-3 rounded-xl bg-[#161619] text-xs text-zinc-400 space-y-1 font-mono">
             <div>OTA Live Updates: Active (@capgo/capacitor-updater)</div>

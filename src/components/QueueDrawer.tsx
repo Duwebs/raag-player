@@ -90,7 +90,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <div className="w-10 h-10 rounded-xl bg-[#050505] border border-white/10 overflow-hidden shrink-0 flex items-center justify-center">
+                    <div className="w-10 h-10 rounded-xl bg-[#F8F7FC] border border-[#E5DFFB] overflow-hidden shrink-0 flex items-center justify-center">
                       {track.coverArt ? (
                         <img
                           src={track.coverArt}

@@ -65,7 +65,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
                 onError={() => setImgError(true)}
               />
             ) : (
-              <div className="w-full h-full bg-[#050505] flex items-center justify-center">
+              <div className="w-full h-full bg-[#F8F7FC] flex items-center justify-center">
                 <RaagLogo size={38} contained={false} />
               </div>
             )}

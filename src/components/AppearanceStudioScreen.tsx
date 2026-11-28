@@ -66,7 +66,7 @@ const PreviewThumb: React.FC<{
   }
 
   return (
-    <div className={`${className} bg-[#050505] flex items-center justify-center`}>
+    <div className={`${className} bg-[#F8F7FC] flex items-center justify-center`}>
       <RaagLogo size={logoSize} contained={false} />
     </div>
   );
@@ -551,7 +551,14 @@ export const AppearanceStudioScreen: React.FC<AppearanceStudioScreenProps> = ({
                 return (
                   <button
                     key={swatch.id}
-                    onClick={() => onUpdateSettings({ accentColor: swatch.hex })}
+                    onClick={() => {
+                      try {
+                        localStorage.setItem('raag_accent_customized', 'true');
+                      } catch {
+                        // ignore
+                      }
+                      onUpdateSettings({ accentColor: swatch.hex });
+                    }}
                     title={swatch.name}
                     className="relative w-9 h-9 rounded-full flex items-center justify-center transition-transform active:scale-95 shrink-0"
                     style={{
@@ -585,7 +592,14 @@ export const AppearanceStudioScreen: React.FC<AppearanceStudioScreenProps> = ({
                 <input
                   type="color"
                   value={activeAccent}
-                  onChange={(e) => onUpdateSettings({ accentColor: e.target.value })}
+                  onChange={(e) => {
+                    try {
+                      localStorage.setItem('raag_accent_customized', 'true');
+                    } catch {
+                      // ignore
+                    }
+                    onUpdateSettings({ accentColor: e.target.value });
+                  }}
                   className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
                   aria-label="Custom color picker"
                 />

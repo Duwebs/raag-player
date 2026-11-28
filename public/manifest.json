@@ -1,11 +1,11 @@
 {
   "name": "Raag Player",
   "short_name": "Raag Player",
-  "description": "Offline Mobile Music Player with Signature Matte-Black Interface",
+  "description": "Pure Sound, Every Note - Offline Mobile Music Player",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#050505",
-  "theme_color": "#050505",
+  "background_color": "#F8F7FC",
+  "theme_color": "#6D28D9",
   "orientation": "any",
   "icons": [
     {

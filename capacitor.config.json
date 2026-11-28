@@ -2,12 +2,12 @@
   "appId": "com.duwebs.raagplayer",
   "appName": "Raag Player",
   "webDir": "dist",
-  "backgroundColor": "#050505",
+  "backgroundColor": "#F8F7FC",
   "server": {
     "androidScheme": "https"
   },
   "android": {
-    "backgroundColor": "#050505",
+    "backgroundColor": "#F8F7FC",
     "allowMixedContent": true
   },
   "plugins": {
@@ -15,7 +15,7 @@
       "autoUpdate": false
     },
     "SplashScreen": {
-      "backgroundColor": "#050505",
+      "backgroundColor": "#F8F7FC",
       "launchAutoHide": true,
       "launchShowDuration": 0,
       "showSpinner": false

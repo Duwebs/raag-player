@@ -423,7 +423,7 @@ class AudioEngine {
               canvas.height = 512;
               const ctx = canvas.getContext('2d');
               if (ctx) {
-                ctx.fillStyle = '#050505';
+                ctx.fillStyle = '#F8F7FC';
                 ctx.fillRect(0, 0, 512, 512);
                 ctx.drawImage(img, 0, 0, 512, 512);
                 this.fallbackArtworkDataUrl = canvas.toDataURL('image/png');

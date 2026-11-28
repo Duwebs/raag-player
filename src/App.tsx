@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
+  LanguageCode,
   Track,
   Playlist,
   UserSettings,
@@ -50,7 +51,6 @@ import { getDemoTracks } from './data/demoTracks';
 import { isNativeAndroid, getAllDeviceAudio, requestAndroidNotificationPermission } from './utils/nativeAudioBridge';
 
 import { OnboardingScreen } from './components/OnboardingScreen';
-import { AccessFlowScreen } from './components/AccessFlowScreen';
 import { TopAppBar } from './components/TopAppBar';
 import { FilterPills } from './components/FilterPills';
 import { TrackItem } from './components/TrackItem';
@@ -110,8 +110,13 @@ export const App: React.FC = () => {
   const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
   const [isLoaded, setIsLoaded] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
-  const [isOnboardingStep2, setIsOnboardingStep2] = useState(false);
-  const [denialCount, setDenialCount] = useState(0);
+  const [hasDoneOnboarding, setHasDoneOnboarding] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('raag_onboarding_done') === 'true';
+    } catch {
+      return false;
+    }
+  });
 
   // PWA Install Prompt
   const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
@@ -245,6 +250,19 @@ export const App: React.FC = () => {
         const savedSettings = await dbGetSettings();
         const syncedStats = syncLegacyPlaytime(savedSettings?.playtimeSeconds ?? 0);
         setListeningStats(syncedStats);
+
+        let storedLang: LanguageCode | null = null;
+        let isAccentCustomized = false;
+        try {
+          const rawLang = localStorage.getItem('raag_language');
+          if (rawLang && rawLang in TRANSLATIONS) {
+            storedLang = rawLang as LanguageCode;
+          }
+          isAccentCustomized = localStorage.getItem('raag_accent_customized') === 'true';
+        } catch {
+          // ignore
+        }
+
         if (savedSettings) {
           const density = savedSettings.listDensity || loadPersistedDensity();
           savePersistedDensity(density);
@@ -271,11 +289,18 @@ export const App: React.FC = () => {
               ? savedSettings.sleepTimerTarget
               : null;
 
+          const resolvedAccent =
+            isAccentCustomized ||
+            (savedSettings.accentColor && savedSettings.accentColor.toUpperCase() !== '#06B6D4')
+              ? savedSettings.accentColor || DEFAULT_ACCENT_COLOR
+              : DEFAULT_ACCENT_COLOR;
+
           setSettings((prev) => ({
             ...prev,
             ...savedSettings,
+            language: storedLang || savedSettings.language || prev.language,
             theme: normalizeThemeMode(savedSettings.theme),
-            accentColor: savedSettings.accentColor || DEFAULT_ACCENT_COLOR,
+            accentColor: resolvedAccent,
             listDensity: density,
             wallpaperImage: wallpaper,
             wallpaperBlur: savedSettings.wallpaperBlur ?? 8,
@@ -293,8 +318,12 @@ export const App: React.FC = () => {
 
           audioEngine.setEqualizerGains(normalizedEqGains, migratedEqEnabled);
           audioEngine.setVisualizerEnabled(savedVisEnabled);
-        } else if (syncedStats.totalSeconds > 0) {
-          setSettings((prev) => ({ ...prev, playtimeSeconds: syncedStats.totalSeconds }));
+        } else {
+          setSettings((prev) => ({
+            ...prev,
+            language: storedLang || prev.language,
+            playtimeSeconds: syncedStats.totalSeconds > 0 ? syncedStats.totalSeconds : prev.playtimeSeconds,
+          }));
         }
 
         const savedTracks = await dbGetAllTracks();
@@ -539,8 +568,6 @@ export const App: React.FC = () => {
         setIsSettingsOpen(false);
       } else if (selectedGroup) {
         setSelectedGroup(null);
-      } else if (isOnboardingStep2) {
-        setIsOnboardingStep2(false);
       } else {
         CapApp.minimizeApp();
       }
@@ -548,7 +575,31 @@ export const App: React.FC = () => {
     return () => {
       listenerPromise.then((h) => h.remove()).catch(() => {});
     };
-  }, [infoModalTrack, availableUpdate, isNowPlayingOpen, isSettingsOpen, selectedGroup, isOnboardingStep2]);
+  }, [infoModalTrack, availableUpdate, isNowPlayingOpen, isSettingsOpen, selectedGroup]);
+
+  // 7A. Request Android 13+ notification permission ONLY after onboarding finishes & main dashboard opens
+  useEffect(() => {
+    if (!isLoaded || !hasDoneOnboarding || showSplash) return;
+    try {
+      if (
+        localStorage.getItem('raag_onboarding_done') === 'true' &&
+        localStorage.getItem('raag_notif_prompted') !== 'true'
+      ) {
+        const timer = window.setTimeout(() => {
+          try {
+            if (localStorage.getItem('raag_notif_prompted') === 'true') return;
+            localStorage.setItem('raag_notif_prompted', 'true');
+          } catch {
+            // ignore
+          }
+          requestAndroidNotificationPermission().catch(() => {});
+        }, 600);
+        return () => window.clearTimeout(timer);
+      }
+    } catch {
+      // ignore
+    }
+  }, [isLoaded, hasDoneOnboarding, showSplash]);
 
   // Keep sleepTimerEndOfTrack & playbackSpeed synced in refs
   useEffect(() => {
@@ -710,8 +761,6 @@ export const App: React.FC = () => {
         }
       }
 
-      // Prompt Android 13+ notification permission for lock screen & media notification controls
-      requestAndroidNotificationPermission();
     } catch (err) {
       console.warn("Audio play prevented:", err);
     }
@@ -982,6 +1031,13 @@ export const App: React.FC = () => {
   };
 
   const updateSettings = (newPartial: Partial<UserSettings>) => {
+    if (newPartial.language) {
+      try {
+        localStorage.setItem('raag_language', newPartial.language);
+      } catch {
+        // ignore
+      }
+    }
     if (newPartial.listDensity) {
       savePersistedDensity(newPartial.listDensity);
     }
@@ -1017,7 +1073,6 @@ export const App: React.FC = () => {
     );
 
     if (fileList.length === 0) {
-      setDenialCount((prev) => prev + 1);
       return;
     }
 
@@ -1055,11 +1110,16 @@ export const App: React.FC = () => {
     await dbSaveMultipleTracks(newTracks, blobsMap);
     setTracks((prev) => [...newTracks, ...prev]);
 
+    try {
+      localStorage.setItem('raag_onboarding_done', 'true');
+    } catch {
+      // ignore
+    }
     updateSettings({
       hasGrantedPermission: true,
       hasCompletedOnboarding: true,
     });
-    setIsOnboardingStep2(false);
+    setHasDoneOnboarding(true);
   };
 
   // Load demo songs
@@ -1067,11 +1127,16 @@ export const App: React.FC = () => {
     const demos = getDemoTracks();
     await dbSaveMultipleTracks(demos);
     setTracks(demos);
+    try {
+      localStorage.setItem('raag_onboarding_done', 'true');
+    } catch {
+      // ignore
+    }
     updateSettings({
       hasGrantedPermission: true,
       hasCompletedOnboarding: true,
     });
-    setIsOnboardingStep2(false);
+    setHasDoneOnboarding(true);
   };
 
   // Filter and sort tracks
@@ -1151,23 +1216,15 @@ export const App: React.FC = () => {
   let activeScreen: React.ReactNode;
 
   if (!isLoaded) {
-    activeScreen = <div className="min-h-screen w-full bg-[#050505]" />;
-  } else if (!settings.hasCompletedOnboarding || (!settings.hasGrantedPermission && tracks.length === 0)) {
-    activeScreen = !isOnboardingStep2 ? (
+    activeScreen = <div className="min-h-screen w-full bg-[#F8F7FC]" />;
+  } else if (!hasDoneOnboarding) {
+    activeScreen = (
       <OnboardingScreen
         currentLanguage={settings.language}
         onSelectLanguage={(lang) => updateSettings({ language: lang })}
-        onGetStarted={() => setIsOnboardingStep2(true)}
-      />
-    ) : (
-      <AccessFlowScreen
-        language={settings.language}
-        denialCount={denialCount}
-        onDenialIncrement={() => setDenialCount((prev) => prev + 1)}
-        onSetDenialCount={(count) => setDenialCount(count)}
         onUseDemo={handleUseDemo}
         onFilesSelected={processAudioFiles}
-        onNativeTracksFound={async (scannedTracks) => {
+        onCompleteNativeOnboarding={async (scannedTracks) => {
           try {
             if (scannedTracks && scannedTracks.length > 0) {
               await dbSaveMultipleTracks(scannedTracks);
@@ -1190,14 +1247,16 @@ export const App: React.FC = () => {
           } catch (err) {
             console.warn('Error saving scanned tracks:', err);
           } finally {
-            // ALWAYS navigate to the Library screen
+            try {
+              localStorage.setItem('raag_onboarding_done', 'true');
+            } catch {
+              // ignore
+            }
             updateSettings({
               hasGrantedPermission: true,
               hasCompletedOnboarding: true,
             });
-            setIsOnboardingStep2(false);
-            // Prompt Android 13+ notification permission for lock screen & media notification controls
-            requestAndroidNotificationPermission();
+            setHasDoneOnboarding(true);
           }
         }}
       />

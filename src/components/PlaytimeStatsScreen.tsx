@@ -45,7 +45,7 @@ const SongThumbnail: React.FC<{ coverArt?: string; title: string }> = ({ coverAr
   }
 
   return (
-    <div className="w-11 h-11 rounded-xl bg-[#050505] border border-[#222228] flex items-center justify-center shrink-0 overflow-hidden">
+    <div className="w-11 h-11 rounded-xl bg-[#F8F7FC] border border-[#E5DFFB] flex items-center justify-center shrink-0 overflow-hidden">
       <RaagLogo size={36} contained={false} />
     </div>
   );
