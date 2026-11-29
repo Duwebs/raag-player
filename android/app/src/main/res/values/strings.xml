@@ -4,4 +4,5 @@
     <string name="title_activity_main">Raag Player</string>
     <string name="package_name">com.duwebs.raagplayer</string>
     <string name="custom_url_scheme">com.duwebs.raagplayer</string>
+    <string name="widget_description">Control Raag Player playback cleanly from your home screen.</string>
 </resources>

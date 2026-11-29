@@ -6,6 +6,11 @@ export interface MediaActionEvent {
   position?: number;
 }
 
+export interface WidgetLaunchPayload {
+  openNowPlaying: boolean;
+  action: '' | 'play' | 'next' | 'prev';
+}
+
 export interface MediaControlsPluginInterface {
   updateMetadata(options: {
     title: string;
@@ -22,6 +27,7 @@ export interface MediaControlsPluginInterface {
     playbackRate: number;
   }): Promise<void>;
   stopService(): Promise<void>;
+  consumePendingLaunchAction(): Promise<WidgetLaunchPayload>;
   addListener(
     eventName: 'mediaAction',
     listenerFunc: (event: MediaActionEvent) => void
@@ -33,6 +39,7 @@ const MediaControls = registerPlugin<MediaControlsPluginInterface>('MediaControl
     updateMetadata: async () => {},
     updatePlaybackState: async () => {},
     stopService: async () => {},
+    consumePendingLaunchAction: async () => ({ openNowPlaying: false, action: '' }),
     addListener: async () => ({ remove: async () => {} }),
   },
 });
@@ -45,6 +52,21 @@ const isMediaPluginReady = (): boolean => {
   );
 };
 
+export async function consumePendingWidgetLaunch(): Promise<WidgetLaunchPayload> {
+  if (!isMediaPluginReady()) {
+    return { openNowPlaying: false, action: '' };
+  }
+  try {
+    const res = await MediaControls.consumePendingLaunchAction();
+    return {
+      openNowPlaying: Boolean(res?.openNowPlaying),
+      action: (res?.action as WidgetLaunchPayload['action']) || '',
+    };
+  } catch {
+    return { openNowPlaying: false, action: '' };
+  }
+}
+
 export async function updateNativeMediaMetadata(track: Track, resolvedDuration?: number): Promise<void> {
   if (!isMediaPluginReady()) return;
 
@@ -53,16 +75,16 @@ export async function updateNativeMediaMetadata(track: Track, resolvedDuration?:
       ? resolvedDuration
       : track.duration || 0;
 
-    // Prefer native content:// URI when available, fall back to coverArt data/file URI
-    let artSource = track.rawAlbumArtUri || track.coverArt || '';
+    // Prefer custom/edited coverArt data URI first when set, else native content:// URI
+    let artSource = track.coverArt || track.rawAlbumArtUri || '';
     if (artSource.startsWith('blob:')) {
-      artSource = '';
+      artSource = track.rawAlbumArtUri || '';
     }
 
     await MediaControls.updateMetadata({
       title: track.title || 'Raag Player',
       artist: track.artist || 'Unknown Artist',
-      album: 'Raag Player',
+      album: track.album || 'Raag Player',
       duration: dur,
       artwork: artSource,
       filePath: track.filePath || '',

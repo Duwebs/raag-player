@@ -26,6 +26,7 @@ import {
   savePersistedWallpaper,
 } from './utils/appearanceTheme';
 import {
+  consumePendingWidgetLaunch,
   subscribeNativeMediaActions,
   updateNativeMediaMetadata,
   updateNativePlaybackState,
@@ -59,6 +60,8 @@ import { NowPlayingSheet } from './components/NowPlayingSheet';
 import { SettingsScreen } from './components/SettingsScreen';
 import { GroupedListView } from './components/GroupedListView';
 import { TrackInfoModal } from './components/TrackInfoModal';
+import { EditTrackSheet } from './components/EditTrackSheet';
+import { RingtoneStudioSheet } from './components/RingtoneStudioSheet';
 import { UpdateModal } from './components/UpdateModal';
 import { SplashScreen } from './components/SplashScreen';
 import {
@@ -148,7 +151,12 @@ export const App: React.FC = () => {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [selectedGroup, setSelectedGroup] = useState<{ name: string; tracks: Track[] } | null>(null);
   const [infoModalTrack, setInfoModalTrack] = useState<Track | null>(null);
+  const [editingTrack, setEditingTrack] = useState<Track | null>(null);
+  const [ringtoneTrack, setRingtoneTrack] = useState<Track | null>(null);
   const isCrossfadingRef = useRef(false);
+  const widgetHandlersRef = useRef<{
+    applyLaunch: (payload: { openNowPlaying?: boolean; action?: string }) => void;
+  }>({ applyLaunch: () => {} });
 
   // OTA Live Updates State
   const [activeVersion, setActiveVersion] = useState<string>('1.0.0');
@@ -550,6 +558,25 @@ export const App: React.FC = () => {
     };
   }, []);
 
+  // 6C. Open Now Playing / execute widget action when launched or resumed via Android Home Screen Widget
+  useEffect(() => {
+    const onWidgetLaunch = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ openNowPlaying?: boolean; action?: string }>).detail || {};
+      widgetHandlersRef.current.applyLaunch(detail);
+    };
+    window.addEventListener('raagWidgetLaunch', onWidgetLaunch);
+    return () => window.removeEventListener('raagWidgetLaunch', onWidgetLaunch);
+  }, []);
+
+  useEffect(() => {
+    if (!isLoaded || !hasDoneOnboarding || tracks.length === 0) return;
+    consumePendingWidgetLaunch().then((payload) => {
+      if (payload.openNowPlaying || payload.action) {
+        widgetHandlersRef.current.applyLaunch(payload);
+      }
+    });
+  }, [isLoaded, hasDoneOnboarding, tracks.length > 0]);
+
   // 7. Capacitor Android Hardware Back Button Cascade (always declared unconditionally above early returns)
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
@@ -558,7 +585,11 @@ export const App: React.FC = () => {
       const notCancelled = window.dispatchEvent(ev);
       if (!notCancelled) return;
 
-      if (infoModalTrack) {
+      if (ringtoneTrack) {
+        setRingtoneTrack(null);
+      } else if (editingTrack) {
+        setEditingTrack(null);
+      } else if (infoModalTrack) {
         setInfoModalTrack(null);
       } else if (availableUpdate) {
         setAvailableUpdate(null);
@@ -575,7 +606,7 @@ export const App: React.FC = () => {
     return () => {
       listenerPromise.then((h) => h.remove()).catch(() => {});
     };
-  }, [infoModalTrack, availableUpdate, isNowPlayingOpen, isSettingsOpen, selectedGroup]);
+  }, [ringtoneTrack, editingTrack, infoModalTrack, availableUpdate, isNowPlayingOpen, isSettingsOpen, selectedGroup]);
 
   // 7A. Request Android 13+ notification permission ONLY after onboarding finishes & main dashboard opens
   useEffect(() => {
@@ -742,6 +773,11 @@ export const App: React.FC = () => {
       await audio.play();
       currentTrackRef.current = track;
       setCurrentTrack(track);
+      try {
+        localStorage.setItem('raag_last_track_id', track.id);
+      } catch {
+        // ignore
+      }
       setIsPlaying(true);
       setDuration(track.duration || audio.duration || 0);
 
@@ -845,7 +881,15 @@ export const App: React.FC = () => {
     onPlay: () => {
       audioEngine.resumeContext();
       if (!currentTrack && visibleTracks.length > 0) {
-        playTrack(visibleTracks[0]);
+        let resumeTarget = visibleTracks[0];
+        try {
+          const lastId = localStorage.getItem('raag_last_track_id');
+          const found = lastId ? visibleTracks.find((t) => t.id === lastId) : undefined;
+          if (found) resumeTarget = found;
+        } catch {
+          // ignore
+        }
+        playTrack(resumeTarget);
       } else {
         audioEngine.getAudioElement().play().catch(console.warn);
       }
@@ -860,6 +904,41 @@ export const App: React.FC = () => {
       audioEngine.getAudioElement().pause();
       setIsPlaying(false);
     },
+  };
+
+  widgetHandlersRef.current.applyLaunch = ({ openNowPlaying, action }) => {
+    const list = queue.length > 0 ? queue : tracks.filter((t) => t && !settings.hiddenTrackIds.includes(t.id));
+    if (list.length === 0) return;
+
+    let targetTrack = currentTrack;
+    if (!targetTrack) {
+      try {
+        const lastId = localStorage.getItem('raag_last_track_id');
+        targetTrack = (lastId ? list.find((t) => t.id === lastId) : undefined) || list[0];
+      } catch {
+        targetTrack = list[0];
+      }
+    }
+
+    if (openNowPlaying && targetTrack) {
+      if (!currentTrack) {
+        setCurrentTrack(targetTrack);
+        currentTrackRef.current = targetTrack;
+      }
+      setIsNowPlayingOpen(true);
+    }
+
+    if (action === 'play') {
+      if (!currentTrack && targetTrack) {
+        playTrack(targetTrack);
+      } else {
+        handlePlayPause();
+      }
+    } else if (action === 'next') {
+      handleNextTrack(false);
+    } else if (action === 'prev') {
+      handlePrevTrack();
+    }
   };
 
   const handleToggleRepeat = () => {
@@ -937,22 +1016,77 @@ export const App: React.FC = () => {
     window.setTimeout(() => setUpdateToast((prev) => (prev === message ? null : prev)), durationMs);
   };
 
-  const handleUpdateTrackMetadata = (trackId: string, title: string, artist: string) => {
+  const handleSaveEditedTrack = async (
+    trackId: string,
+    updates: { title: string; artist: string; album: string; coverArt?: string }
+  ) => {
+    let editedTrackSnapshot: Track | null = null;
+    const applyUpdate = (trk: Track): Track => {
+      const preservedOriginal = trk.originalCoverArt ?? trk.coverArt;
+      const next: Track = {
+        ...trk,
+        title: updates.title,
+        artist: updates.artist,
+        album: updates.album,
+        coverArt: updates.coverArt,
+        originalCoverArt: preservedOriginal,
+      };
+      if (trk.id === trackId) editedTrackSnapshot = next;
+      return next;
+    };
+
     setTracks((prev) =>
       prev.map((trk) => {
         if (trk.id !== trackId) return trk;
-        const updated = { ...trk, title, artist };
-        dbSaveTrack(updated).catch(() => {});
-        return updated;
+        const next = applyUpdate(trk);
+        dbSaveTrack(next).catch(() => {});
+        return next;
       })
     );
-    setQueue((prev) =>
-      prev.map((trk) => (trk.id === trackId ? { ...trk, title, artist } : trk))
+    setQueue((prev) => prev.map((trk) => (trk.id === trackId ? applyUpdate(trk) : trk)));
+    setSelectedGroup((prev) =>
+      prev
+        ? {
+            ...prev,
+            tracks: prev.tracks.map((trk) => (trk.id === trackId ? applyUpdate(trk) : trk)),
+          }
+        : null
     );
-    setCurrentTrack((prev) =>
-      prev && prev.id === trackId ? { ...prev, title, artist } : prev
-    );
-    showAppToast('Track details updated');
+
+    if (editedTrackSnapshot) {
+      if (updates.coverArt) {
+        try {
+          const pal = await extractDominantColor(updates.coverArt);
+          editedTrackSnapshot = { ...editedTrackSnapshot, dominantColor: pal.dominantRgb };
+          await dbSaveTrack(editedTrackSnapshot);
+          setTracks((prev) =>
+            prev.map((t) => (t.id === trackId ? editedTrackSnapshot! : t))
+          );
+        } catch {
+          // keep edited metadata even if color extraction skips
+        }
+      }
+
+      if (currentTrackRef.current?.id === trackId) {
+        currentTrackRef.current = editedTrackSnapshot;
+        setCurrentTrack(editedTrackSnapshot);
+        audioEngine.updateMediaSession(editedTrackSnapshot, {
+          onPlay: () => mediaHandlersRef.current.onPlay(),
+          onPause: () => mediaHandlersRef.current.onPause(),
+          onNext: () => mediaHandlersRef.current.onNext(),
+          onPrev: () => mediaHandlersRef.current.onPrev(),
+          onSeek: (time) => mediaHandlersRef.current.onSeek(time),
+        });
+        const audio = audioEngine.getAudioElement();
+        const dur =
+          isFinite(audio.duration) && audio.duration > 0
+            ? audio.duration
+            : editedTrackSnapshot.duration;
+        updateNativeMediaMetadata(editedTrackSnapshot, dur);
+      }
+    }
+
+    showAppToast('Song info & cover art saved');
   };
 
   const handleUpdateTrackLyrics = (trackId: string, lyrics: string) => {
@@ -1023,11 +1157,7 @@ export const App: React.FC = () => {
   };
 
   const handleMakeRingtone = (track: Track) => {
-    showAppToast(
-      `Open Android Sound Settings to assign "${track.title}" as ringtone`,
-      'info',
-      3800
-    );
+    setRingtoneTrack(track);
   };
 
   const updateSettings = (newPartial: Partial<UserSettings>) => {
@@ -1094,6 +1224,7 @@ export const App: React.FC = () => {
         album: meta.album,
         duration: meta.duration,
         coverArt: meta.coverArt,
+        originalCoverArt: meta.coverArt,
         folder: folderName,
         format: file.name.split('.').pop()?.toLowerCase(),
         size: file.size,
@@ -1396,6 +1527,8 @@ export const App: React.FC = () => {
                   onHideTrack={handleHideTrack}
                   onDeleteTrack={handleDeleteTrack}
                   onShowInfo={setInfoModalTrack}
+                  onEditTrack={setEditingTrack}
+                  onMakeRingtone={handleMakeRingtone}
                 />
               ))}
             </div>
@@ -1415,6 +1548,8 @@ export const App: React.FC = () => {
                     onHideTrack={handleHideTrack}
                     onDeleteTrack={handleDeleteTrack}
                     onShowInfo={setInfoModalTrack}
+                    onEditTrack={setEditingTrack}
+                    onMakeRingtone={handleMakeRingtone}
                   />
                 ))}
               </div>
@@ -1541,7 +1676,7 @@ export const App: React.FC = () => {
         sleepTimerTarget={settings.sleepTimerTarget}
         sleepTimerEndOfTrack={settings.sleepTimerEndOfTrack}
         sleepRemainingSeconds={sleepRemainingSeconds}
-        onUpdateTrackMetadata={handleUpdateTrackMetadata}
+        onOpenEditTrack={setEditingTrack}
         onUpdateTrackLyrics={handleUpdateTrackLyrics}
         onAddTrackToPlaylist={handleAddTrackToPlaylist}
         onCreatePlaylistWithTrack={handleCreatePlaylistWithTrack}
@@ -1619,6 +1754,26 @@ export const App: React.FC = () => {
       <TrackInfoModal
         track={infoModalTrack}
         onClose={() => setInfoModalTrack(null)}
+      />
+
+      {/* Edit Song Info & Cover Art Sheet */}
+      <EditTrackSheet
+        isOpen={Boolean(editingTrack)}
+        track={editingTrack}
+        onClose={() => setEditingTrack(null)}
+        onSave={handleSaveEditedTrack}
+      />
+
+      {/* Ringtone Studio Trimmer Sheet */}
+      <RingtoneStudioSheet
+        isOpen={Boolean(ringtoneTrack)}
+        track={ringtoneTrack}
+        onClose={() => setRingtoneTrack(null)}
+        onNotify={showAppToast}
+        onPauseMainPlayer={() => {
+          const audio = audioEngine.getAudioElement();
+          if (!audio.paused) audio.pause();
+        }}
       />
 
       {/* OTA Update Available Popup Modal */}

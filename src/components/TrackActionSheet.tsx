@@ -35,7 +35,7 @@ interface TrackActionSheetProps {
   sleepRemainingSeconds?: number | null;
   visualizerEnabled: boolean;
   visualizerStyle: VisualizerStyle;
-  onUpdateMetadata: (trackId: string, title: string, artist: string) => void;
+  onOpenEditTrack: (track: Track) => void;
   onAddTrackToPlaylist: (playlistId: string, trackId: string) => void;
   onCreatePlaylistWithTrack: (name: string, trackId: string) => void;
   onShareTrack: (track: Track) => void;
@@ -91,7 +91,7 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
   sleepRemainingSeconds = null,
   visualizerEnabled,
   visualizerStyle,
-  onUpdateMetadata,
+  onOpenEditTrack,
   onAddTrackToPlaylist,
   onCreatePlaylistWithTrack,
   onShareTrack,
@@ -195,9 +195,8 @@ export const TrackActionSheet: React.FC<TrackActionSheetProps> = ({
 
             <button
               onClick={() => {
-                setDraftTitle(track.title);
-                setDraftArtist(track.artist);
-                setSubView('edit');
+                onClose();
+                window.setTimeout(() => onOpenEditTrack(track), 130);
               }}
               className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-colors ${hoverClass}`}
               style={{ color: palette.subTextColor }}

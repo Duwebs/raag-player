@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { MoreVertical, Plus, Trash2, EyeOff, Info, Play } from 'lucide-react';
+import { MoreVertical, Plus, Trash2, EyeOff, Info, Play, PenLine, BellRing } from 'lucide-react';
 import { ListDensity, Track } from '../types';
 import { AnimatedLikeButton } from './AnimatedLikeButton';
 import { RaagLogo } from './RaagLogo';
@@ -15,6 +15,8 @@ interface TrackItemProps {
   onHideTrack: (id: string) => void;
   onDeleteTrack: (track: Track) => void;
   onShowInfo: (track: Track) => void;
+  onEditTrack: (track: Track) => void;
+  onMakeRingtone: (track: Track) => void;
 }
 
 const formatDuration = (sec: number) => {
@@ -35,6 +37,8 @@ export const TrackItem: React.FC<TrackItemProps> = ({
   onHideTrack,
   onDeleteTrack,
   onShowInfo,
+  onEditTrack,
+  onMakeRingtone,
 }) => {
   const [showMenu, setShowMenu] = useState(false);
   const [imgError, setImgError] = useState(false);
@@ -122,6 +126,26 @@ export const TrackItem: React.FC<TrackItemProps> = ({
               >
                 <Plus className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
                 <span>Play next</span>
+              </button>
+              <button
+                onClick={() => {
+                  onEditTrack(track);
+                  setShowMenu(false);
+                }}
+                className="w-full px-3 py-2 text-xs text-left hover:opacity-80 flex items-center gap-2.5"
+              >
+                <PenLine className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                <span>Edit info &amp; art</span>
+              </button>
+              <button
+                onClick={() => {
+                  onMakeRingtone(track);
+                  setShowMenu(false);
+                }}
+                className="w-full px-3 py-2 text-xs text-left hover:opacity-80 flex items-center gap-2.5"
+              >
+                <BellRing className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                <span>Make as a ringtone</span>
               </button>
               <button
                 onClick={() => {

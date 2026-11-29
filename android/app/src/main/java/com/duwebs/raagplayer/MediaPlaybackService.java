@@ -84,6 +84,7 @@ public class MediaPlaybackService extends Service {
                     currentIsPlaying = false;
                     updatePlaybackStateInternal();
                     refreshNotification();
+                    RaagMusicWidgetProvider.savePlayingFlagAndUpdate(MediaPlaybackService.this, false);
                     MediaControlsPlugin.emitMediaAction("pause", currentPositionMs / 1000.0);
                 }
             }
@@ -140,6 +141,7 @@ public class MediaPlaybackService extends Service {
                 updateWakeLock(true);
                 updatePlaybackStateInternal();
                 refreshNotification();
+                RaagMusicWidgetProvider.savePlayingFlagAndUpdate(MediaPlaybackService.this, true);
                 MediaControlsPlugin.emitMediaAction("play", currentPositionMs / 1000.0);
             }
 
@@ -149,6 +151,7 @@ public class MediaPlaybackService extends Service {
                 updateWakeLock(false);
                 updatePlaybackStateInternal();
                 refreshNotification();
+                RaagMusicWidgetProvider.savePlayingFlagAndUpdate(MediaPlaybackService.this, false);
                 MediaControlsPlugin.emitMediaAction("pause", currentPositionMs / 1000.0);
             }
 
@@ -193,12 +196,14 @@ public class MediaPlaybackService extends Service {
                 updateWakeLock(false);
                 updatePlaybackStateInternal();
                 ensureForegroundStarted();
+                RaagMusicWidgetProvider.savePlayingFlagAndUpdate(this, false);
                 MediaControlsPlugin.emitMediaAction("pause", currentPositionMs / 1000.0);
             } else {
                 currentIsPlaying = true;
                 updateWakeLock(true);
                 updatePlaybackStateInternal();
                 ensureForegroundStarted();
+                RaagMusicWidgetProvider.savePlayingFlagAndUpdate(this, true);
                 MediaControlsPlugin.emitMediaAction("play", currentPositionMs / 1000.0);
             }
             return START_STICKY;
@@ -260,19 +265,33 @@ public class MediaPlaybackService extends Service {
         String artKey = (artworkSource != null ? artworkSource : "") + "|" + currentFilePath;
         updateMediaMetadataCompat();
         refreshNotification();
+        RaagMusicWidgetProvider.saveStateAndUpdate(
+            this,
+            currentTitle,
+            currentArtist,
+            currentIsPlaying,
+            null,
+            false
+        );
 
         if (!artKey.equals(loadedArtworkKey)) {
             loadedArtworkKey = artKey;
             final String artUriCopy = artworkSource;
             final String pathCopy = currentFilePath;
             artExecutor.execute(() -> {
-                Bitmap decoded = loadBitmap(artUriCopy, pathCopy);
-                if (decoded == null) {
-                    decoded = getDefaultArtworkBitmap();
-                }
-                currentArtworkBitmap = decoded;
+                Bitmap decoded = decodeArtworkBitmap(MediaPlaybackService.this, artUriCopy, pathCopy);
+                boolean hasRealArt = decoded != null;
+                currentArtworkBitmap = hasRealArt ? decoded : getDefaultArtworkBitmap();
                 updateMediaMetadataCompat();
                 refreshNotification();
+                RaagMusicWidgetProvider.saveStateAndUpdate(
+                    MediaPlaybackService.this,
+                    currentTitle,
+                    currentArtist,
+                    currentIsPlaying,
+                    hasRealArt ? decoded : null,
+                    true
+                );
             });
         }
     }
@@ -288,6 +307,7 @@ public class MediaPlaybackService extends Service {
         updateWakeLock(isPlaying);
         updatePlaybackStateInternal();
         refreshNotification();
+        RaagMusicWidgetProvider.savePlayingFlagAndUpdate(this, isPlaying);
     }
 
     private void updateWakeLock(boolean active) {
@@ -349,6 +369,7 @@ public class MediaPlaybackService extends Service {
 
     private PendingIntent createLaunchAppPendingIntent() {
         Intent launchIntent = new Intent(this, MainActivity.class);
+        launchIntent.putExtra("openNowPlaying", true);
         launchIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         return PendingIntent.getActivity(
             this,
@@ -436,6 +457,7 @@ public class MediaPlaybackService extends Service {
         currentIsPlaying = false;
         updateWakeLock(false);
         updatePlaybackStateInternal();
+        RaagMusicWidgetProvider.savePlayingFlagAndUpdate(this, false);
         MediaControlsPlugin.emitMediaAction("stop", 0);
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -460,7 +482,8 @@ public class MediaPlaybackService extends Service {
     }
 
     @Nullable
-    private Bitmap loadBitmap(String artUri, String filePath) {
+    public static Bitmap decodeArtworkBitmap(Context context, String artUri, String filePath) {
+        if (context == null) return null;
         // 1. Decode base64 data URL
         if (artUri != null && artUri.startsWith("data:image")) {
             try {
@@ -492,12 +515,12 @@ public class MediaPlaybackService extends Service {
                 Uri uri = Uri.parse(normalized);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     try {
-                        Bitmap thumb = getContentResolver().loadThumbnail(uri, new Size(512, 512), null);
+                        Bitmap thumb = context.getContentResolver().loadThumbnail(uri, new Size(512, 512), null);
                         if (thumb != null) return thumb;
                     } catch (Exception ignored) {
                     }
                 }
-                try (InputStream is = getContentResolver().openInputStream(uri)) {
+                try (InputStream is = context.getContentResolver().openInputStream(uri)) {
                     if (is != null) {
                         Bitmap bmp = BitmapFactory.decodeStream(is);
                         if (bmp != null) return scaleBitmapIfNeeded(bmp, 512);

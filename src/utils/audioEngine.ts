@@ -486,7 +486,7 @@ class AudioEngine {
         navigator.mediaSession.metadata = new MediaMetadata({
           title: track.title || 'Raag Player',
           artist: track.artist || 'Unknown Artist',
-          album: 'Raag Player',
+          album: track.album || 'Raag Player',
           artwork,
         });
       } catch (err) {

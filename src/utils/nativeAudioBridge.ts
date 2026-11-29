@@ -150,7 +150,9 @@ export async function getAllDeviceAudio(): Promise<Track[]> {
         duration: typeof item.duration === 'number' && !isNaN(item.duration) ? item.duration : 0,
         url: playableUrl,
         filePath: item.filePath || undefined,
+        contentUri: item.contentUri || undefined,
         coverArt: coverArtUrl,
+        originalCoverArt: coverArtUrl,
         rawAlbumArtUri: item.albumArtUri || undefined,
         folder: item.folder || 'Internal Storage',
         format: item.format || 'mp3',
@@ -164,4 +166,62 @@ export async function getAllDeviceAudio(): Promise<Track[]> {
     console.error('Error retrieving device audio from MediaStore:', err);
     return [];
   }
+}
+
+export interface RingtonePluginInterface {
+  canWriteSettings(): Promise<{ granted: boolean }>;
+  openWriteSettings(): Promise<void>;
+  trimAndSetRingtone(options: {
+    filePath?: string;
+    contentUri?: string;
+    audioBase64?: string;
+    startSec: number;
+    endSec: number;
+    title: string;
+  }): Promise<{ success: boolean; fileName?: string; uri?: string }>;
+}
+
+const RingtonePlugin = registerPlugin<RingtonePluginInterface>('RingtonePlugin', {
+  web: {
+    canWriteSettings: async () => ({ granted: false }),
+    openWriteSettings: async () => {},
+    trimAndSetRingtone: async () => ({ success: false }),
+  },
+});
+
+export function isRingtonePluginAvailable(): boolean {
+  return isNativeAndroid() && Capacitor.isPluginAvailable('RingtonePlugin');
+}
+
+export async function canWriteSystemSettings(): Promise<boolean> {
+  if (!isRingtonePluginAvailable()) return false;
+  try {
+    const res = await RingtonePlugin.canWriteSettings();
+    return Boolean(res?.granted);
+  } catch {
+    return false;
+  }
+}
+
+export async function openSystemWriteSettings(): Promise<void> {
+  if (!isRingtonePluginAvailable()) return;
+  try {
+    await RingtonePlugin.openWriteSettings();
+  } catch (err) {
+    console.warn('Could not open WRITE_SETTINGS page:', err);
+  }
+}
+
+export async function trimAndSetNativeRingtone(options: {
+  filePath?: string;
+  contentUri?: string;
+  audioBase64?: string;
+  startSec: number;
+  endSec: number;
+  title: string;
+}): Promise<{ success: boolean; fileName?: string; uri?: string }> {
+  if (!isRingtonePluginAvailable()) {
+    throw new Error('Native RingtonePlugin is unavailable in this runtime.');
+  }
+  return await RingtonePlugin.trimAndSetRingtone(options);
 }

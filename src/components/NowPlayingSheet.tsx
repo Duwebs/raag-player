@@ -80,7 +80,7 @@ interface NowPlayingSheetProps {
   sleepTimerTarget: number | null;
   sleepTimerEndOfTrack?: boolean;
   sleepRemainingSeconds?: number | null;
-  onUpdateTrackMetadata: (trackId: string, title: string, artist: string) => void;
+  onOpenEditTrack: (track: Track) => void;
   onUpdateTrackLyrics: (trackId: string, lyrics: string) => void;
   onAddTrackToPlaylist: (playlistId: string, trackId: string) => void;
   onCreatePlaylistWithTrack: (name: string, trackId: string) => void;
@@ -143,7 +143,7 @@ export const NowPlayingSheet: React.FC<NowPlayingSheetProps> = ({
   sleepTimerTarget,
   sleepTimerEndOfTrack = false,
   sleepRemainingSeconds = null,
-  onUpdateTrackMetadata,
+  onOpenEditTrack,
   onUpdateTrackLyrics,
   onAddTrackToPlaylist,
   onCreatePlaylistWithTrack,
@@ -1005,7 +1005,7 @@ export const NowPlayingSheet: React.FC<NowPlayingSheetProps> = ({
         sleepRemainingSeconds={sleepRemainingSeconds}
         visualizerEnabled={visualizerEnabled}
         visualizerStyle={visualizerStyle}
-        onUpdateMetadata={onUpdateTrackMetadata}
+        onOpenEditTrack={onOpenEditTrack}
         onAddTrackToPlaylist={onAddTrackToPlaylist}
         onCreatePlaylistWithTrack={onCreatePlaylistWithTrack}
         onShareTrack={onShareTrack}

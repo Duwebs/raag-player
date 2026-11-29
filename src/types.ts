@@ -16,7 +16,9 @@ export interface Track {
   duration: number; // in seconds
   url?: string; // object URL or data URL
   filePath?: string; // native Android file path for fast MediaMetadataRetriever art
+  contentUri?: string; // native Android MediaStore content:// URI
   coverArt?: string; // base64 or blob URL
+  originalCoverArt?: string; // preserved original embedded art before custom edits
   rawAlbumArtUri?: string; // native content:// albumart URI
   dominantColor?: string; // rgb(r, g, b)
   folder?: string;

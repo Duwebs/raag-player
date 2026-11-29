@@ -2,6 +2,7 @@ package com.duwebs.raagplayer;
 
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import androidx.core.content.ContextCompat;
 
 import com.getcapacitor.JSObject;
@@ -10,10 +11,16 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 @CapacitorPlugin(name = "MediaControls")
 public class MediaControlsPlugin extends Plugin {
 
     private static volatile MediaControlsPlugin activeInstance = null;
+    private static volatile String pendingLaunchAction = "";
+    private static volatile boolean pendingOpenNowPlaying = false;
+    private static final ExecutorService widgetSyncExecutor = Executors.newSingleThreadExecutor();
 
     @Override
     public void load() {
@@ -27,6 +34,16 @@ public class MediaControlsPlugin extends Plugin {
             activeInstance = null;
         }
         super.handleOnDestroy();
+    }
+
+    public static boolean isBridgeReady() {
+        MediaControlsPlugin instance = activeInstance;
+        return instance != null && instance.getBridge() != null;
+    }
+
+    public static void setPendingLaunchAction(String action, boolean openNowPlaying) {
+        pendingLaunchAction = action != null ? action : "";
+        pendingOpenNowPlaying = openNowPlaying;
     }
 
     public static void emitMediaAction(String action, double positionSeconds) {
@@ -46,7 +63,18 @@ public class MediaControlsPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void consumePendingLaunchAction(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("action", pendingLaunchAction);
+        ret.put("openNowPlaying", pendingOpenNowPlaying);
+        pendingLaunchAction = "";
+        pendingOpenNowPlaying = false;
+        call.resolve(ret);
+    }
+
+    @PluginMethod
     public void updateMetadata(PluginCall call) {
+        final Context context = getContext();
         String title = call.getString("title", "Raag Player");
         String artist = call.getString("artist", "Unknown Artist");
         String album = call.getString("album", "Raag Player");
@@ -64,8 +92,17 @@ public class MediaControlsPlugin extends Plugin {
             return;
         }
 
+        // Sync Home Screen Widget cleanly even when paused before foreground service startup
+        final String artCopy = MediaPlaybackService.pendingArtworkSource;
+        widgetSyncExecutor.execute(() -> {
+            Bitmap bmp = MediaPlaybackService.decodeArtworkBitmap(context, artCopy, filePath);
+            boolean currentlyPlaying = context
+                .getSharedPreferences(RaagMusicWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(RaagMusicWidgetProvider.KEY_IS_PLAYING, false);
+            RaagMusicWidgetProvider.saveStateAndUpdate(context, title, artist, currentlyPlaying, bmp, true);
+        });
+
         try {
-            Context context = getContext();
             Intent intent = new Intent(context, MediaPlaybackService.class);
             intent.setAction(MediaPlaybackService.ACTION_UPDATE_METADATA);
             intent.putExtra(MediaPlaybackService.EXTRA_TITLE, title);
@@ -74,15 +111,15 @@ public class MediaControlsPlugin extends Plugin {
             intent.putExtra(MediaPlaybackService.EXTRA_DURATION_MS, durationMs);
             intent.putExtra(MediaPlaybackService.EXTRA_FILE_PATH, filePath);
             ContextCompat.startForegroundService(context, intent);
-        } catch (Exception e) {
-            call.reject("Failed to update media metadata: " + e.getMessage());
-            return;
+        } catch (Exception ignored) {
+            // Widget already synced above even if background foreground-service launch is deferred
         }
         call.resolve();
     }
 
     @PluginMethod
     public void updatePlaybackState(PluginCall call) {
+        Context context = getContext();
         boolean isPlaying = call.getBoolean("isPlaying", false);
         double positionSec = call.getDouble("position", 0.0);
         double durationSec = call.getDouble("duration", 0.0);
@@ -98,13 +135,14 @@ public class MediaControlsPlugin extends Plugin {
             return;
         }
 
+        RaagMusicWidgetProvider.savePlayingFlagAndUpdate(context, isPlaying);
+
         if (!isPlaying) {
             call.resolve();
             return;
         }
 
         try {
-            Context context = getContext();
             Intent intent = new Intent(context, MediaPlaybackService.class);
             intent.setAction(MediaPlaybackService.ACTION_UPDATE_STATE);
             intent.putExtra(MediaPlaybackService.EXTRA_IS_PLAYING, isPlaying);
@@ -121,6 +159,7 @@ public class MediaControlsPlugin extends Plugin {
 
     @PluginMethod
     public void stopService(PluginCall call) {
+        RaagMusicWidgetProvider.savePlayingFlagAndUpdate(getContext(), false);
         try {
             Context context = getContext();
             Intent intent = new Intent(context, MediaPlaybackService.class);
