@@ -1152,11 +1152,9 @@ export const App: React.FC = () => {
     }
   };
 
-  // ─── Sync voice engine tracks whenever library changes ───────────────────────
-  const allTracksForVoice = tracks.length > 0 ? tracks : visibleTracks;
-
   // Keep lockscreen & notification action callbacks always pointing at latest state
-  mediaHandlersRef.current = {    onPlay: () => {
+  mediaHandlersRef.current = {
+    onPlay: () => {
       audioEngine.resumeContext();
       if (!currentTrack && visibleTracks.length > 0) {
         let resumeTarget = visibleTracks[0];
@@ -2021,7 +2019,7 @@ export const App: React.FC = () => {
       <VoiceListeningSheet
         isOpen={voiceEnabled}
         onClose={() => setVoiceEnabled(false)}
-        tracks={allTracksForVoice}
+        tracks={tracks.length > 0 ? tracks : visibleTracks}
         onCommand={handleVoiceCommand}
         handsFreeMode={settings.handsFreeVoice ?? false}
         onShowToast={showAppToast}
