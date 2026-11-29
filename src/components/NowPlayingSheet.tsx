@@ -3,6 +3,7 @@ import {
   ChevronDown,
   FileText,
   ListMusic,
+  Mic,
   MoreVertical,
   Pause,
   Play,
@@ -90,6 +91,9 @@ interface NowPlayingSheetProps {
   onSetSleepTimer: (minutes: number | null, endOfTrack?: boolean) => void;
   dynamicGradient?: string;
   lowPowerMode?: boolean;
+  // Voice UI
+  voiceEnabled?: boolean;
+  onToggleVoice?: () => void;
 }
 
 const SHEET_EASING = 'cubic-bezier(0.32, 0.72, 0, 1)';
@@ -154,6 +158,8 @@ export const NowPlayingSheet: React.FC<NowPlayingSheetProps> = ({
   onSetSleepTimer,
   dynamicGradient,
   lowPowerMode = false,
+  voiceEnabled = false,
+  onToggleVoice = () => {},
 }) => {
   const { shouldRender, isEntered } = useAnimatedPresence(isOpen, SHEET_DURATION_MS);
   const isLandscape = useIsLandscape();
@@ -382,6 +388,29 @@ export const NowPlayingSheet: React.FC<NowPlayingSheetProps> = ({
             </div>
 
             <div className="flex items-center gap-1">
+              {/* Voice button (landscape) */}
+              <button
+                onClick={onToggleVoice}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-bold tracking-wider transition-all active:scale-95 min-h-[44px]"
+                style={
+                  voiceEnabled
+                    ? {
+                        backgroundColor: '#6D28D9',
+                        color: '#FFFFFF',
+                        boxShadow: '0 0 14px rgba(109,40,217,0.65)',
+                      }
+                    : {
+                        backgroundColor: 'rgba(255,255,255,0.08)',
+                        color: palette.iconColor,
+                      }
+                }
+                aria-label="Voice control"
+                aria-pressed={voiceEnabled}
+              >
+                <Mic className="w-3.5 h-3.5" strokeWidth={2.5} />
+                <span>Voice</span>
+              </button>
+
               <button
                 onClick={() => setShowEq(true)}
                 className="relative min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center active:scale-90 transition-transform"
@@ -699,22 +728,49 @@ export const NowPlayingSheet: React.FC<NowPlayingSheetProps> = ({
               </span>
             </div>
 
-            <button
-              onClick={() => setShowVisualizerPicker(true)}
-              className="min-w-[44px] min-h-[44px] -mr-2 rounded-full flex items-center justify-center active:scale-90 transition-transform"
-              style={{ color: palette.iconColor }}
-              aria-label="Music visualizer"
-              title="Music visualizer"
-            >
-              <span
-                className={`w-2 h-2 rounded-full mr-1 ${
-                  visualizerEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-white/30'
-                }`}
-              />
-              <span className="text-[10px] font-bold tracking-wider uppercase opacity-80">
-                FX
-              </span>
-            </button>
+            {/* Right header buttons: Voice pill + FX */}
+            <div className="flex items-center gap-1.5 -mr-2">
+              {/* Voice pill */}
+              <button
+                onClick={onToggleVoice}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-bold tracking-wider transition-all active:scale-95"
+                style={
+                  voiceEnabled
+                    ? {
+                        backgroundColor: '#6D28D9',
+                        color: '#FFFFFF',
+                        boxShadow: '0 0 14px rgba(109,40,217,0.65)',
+                      }
+                    : {
+                        backgroundColor: 'rgba(255,255,255,0.08)',
+                        color: palette.iconColor,
+                      }
+                }
+                aria-label="Voice control"
+                aria-pressed={voiceEnabled}
+              >
+                <Mic className="w-3 h-3" strokeWidth={2.5} />
+                <span>Voice</span>
+              </button>
+
+              {/* FX button */}
+              <button
+                onClick={() => setShowVisualizerPicker(true)}
+                className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center active:scale-90 transition-transform"
+                style={{ color: palette.iconColor }}
+                aria-label="Music visualizer"
+                title="Music visualizer"
+              >
+                <span
+                  className={`w-2 h-2 rounded-full mr-1 ${
+                    visualizerEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-white/30'
+                  }`}
+                />
+                <span className="text-[10px] font-bold tracking-wider uppercase opacity-80">
+                  FX
+                </span>
+              </button>
+            </div>
           </div>
 
           {/* Center Artwork or Promo Card */}

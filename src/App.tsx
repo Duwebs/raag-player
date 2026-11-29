@@ -51,6 +51,7 @@ import {
 import { parseAudioFile } from './utils/id3Parser';
 import { extractDominantColor } from './utils/colorExtractor';
 import { audioEngine, EQUALIZER_PRESETS, normalizeEqGains } from './utils/audioEngine';
+import { VoiceCommand, voiceEngine } from './utils/voiceCommands';
 import { getDemoTracks } from './data/demoTracks';
 import { isNativeAndroid, getAllDeviceAudio, requestAndroidNotificationPermission } from './utils/nativeAudioBridge';
 
@@ -67,6 +68,7 @@ import { EditTrackSheet } from './components/EditTrackSheet';
 import { RingtoneStudioSheet } from './components/RingtoneStudioSheet';
 import { UpdateModal } from './components/UpdateModal';
 import { SplashScreen } from './components/SplashScreen';
+import { VoiceListeningSheet } from './components/VoiceListeningSheet';
 import {
   notifyAppReady,
   getActiveBundleVersion,
@@ -122,6 +124,7 @@ const DEFAULT_SETTINGS: UserSettings = {
   bluetoothEqPreset: 'keep',
   hiddenTrackIds: [],
   recentlyDeleted: [],
+  handsFreeVoice: false,
 };
 
 export const App: React.FC = () => {
@@ -179,6 +182,7 @@ export const App: React.FC = () => {
   // UI Navigation
   const [isNowPlayingOpen, setIsNowPlayingOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [selectedGroup, setSelectedGroup] = useState<{ name: string; tracks: Track[] } | null>(null);
   const [infoModalTrack, setInfoModalTrack] = useState<Track | null>(null);
   const [editingTrack, setEditingTrack] = useState<Track | null>(null);
@@ -355,6 +359,7 @@ export const App: React.FC = () => {
             autoPauseOnDisconnect: savedSettings.autoPauseOnDisconnect ?? true,
             autoResumeOnConnect: savedSettings.autoResumeOnConnect ?? false,
             bluetoothEqPreset: savedSettings.bluetoothEqPreset || 'keep',
+            handsFreeVoice: savedSettings.handsFreeVoice ?? false,
             playtimeSeconds: Math.max(savedSettings.playtimeSeconds ?? 0, syncedStats.totalSeconds),
           }));
 
@@ -1118,9 +1123,40 @@ export const App: React.FC = () => {
     playTrack(list[prevIndex]);
   };
 
+  // ─── Voice command handler ────────────────────────────────────────────────────
+  const handleVoiceCommand = (cmd: VoiceCommand) => {
+    const audio = audioEngine.getAudioElement();
+    switch (cmd.type) {
+      case 'next':
+        handleNextTrack(false);
+        break;
+      case 'prev':
+        handlePrevTrack();
+        break;
+      case 'pause':
+        audio.pause();
+        break;
+      case 'play':
+        audioEngine.resumeContext();
+        audio.play().catch(console.warn);
+        break;
+      case 'volumeUp':
+        audio.volume = Math.min(1, audio.volume + 0.15);
+        break;
+      case 'volumeDown':
+        audio.volume = Math.max(0, audio.volume - 0.15);
+        break;
+      case 'playTrack':
+        if (cmd.track) playTrack(cmd.track);
+        break;
+    }
+  };
+
+  // ─── Sync voice engine tracks whenever library changes ───────────────────────
+  const allTracksForVoice = tracks.length > 0 ? tracks : visibleTracks;
+
   // Keep lockscreen & notification action callbacks always pointing at latest state
-  mediaHandlersRef.current = {
-    onPlay: () => {
+  mediaHandlersRef.current = {    onPlay: () => {
       audioEngine.resumeContext();
       if (!currentTrack && visibleTracks.length > 0) {
         let resumeTarget = visibleTracks[0];
@@ -1721,6 +1757,8 @@ export const App: React.FC = () => {
           onSortChange={setSortKey}
           canInstall={!!deferredInstallPrompt}
           onInstallApp={handleInstallApp}
+          voiceEnabled={voiceEnabled}
+          onToggleVoice={() => setVoiceEnabled((v) => !v)}
         />
 
         {/* Filter Pills */}
@@ -1975,6 +2013,18 @@ export const App: React.FC = () => {
         }}
         dynamicGradient={dynamicGradient}
         lowPowerMode={isOledSaverActive}
+        voiceEnabled={voiceEnabled}
+        onToggleVoice={() => setVoiceEnabled((v) => !v)}
+      />
+
+      {/* Aurora Particle-Mesh Voice UI Overlay */}
+      <VoiceListeningSheet
+        isOpen={voiceEnabled}
+        onClose={() => setVoiceEnabled(false)}
+        tracks={allTracksForVoice}
+        onCommand={handleVoiceCommand}
+        handsFreeMode={settings.handsFreeVoice ?? false}
+        onShowToast={showAppToast}
       />
 
       {/* Directional Slide Settings Panel */}

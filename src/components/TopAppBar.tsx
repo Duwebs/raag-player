@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Search, ArrowUpDown, Settings, X, Download } from 'lucide-react';
+import { Search, ArrowUpDown, Settings, X, Download, Mic } from 'lucide-react';
 import { LanguageCode } from '../types';
 import { TRANSLATIONS } from '../utils/translations';
 import { RaagLogo } from './RaagLogo';
@@ -14,6 +14,9 @@ interface TopAppBarProps {
   onSortChange: (sort: 'title' | 'artist' | 'duration' | 'date') => void;
   canInstall?: boolean;
   onInstallApp?: () => void;
+  // Voice UI
+  voiceEnabled?: boolean;
+  onToggleVoice?: () => void;
 }
 
 export const TopAppBar: React.FC<TopAppBarProps> = ({
@@ -25,6 +28,8 @@ export const TopAppBar: React.FC<TopAppBarProps> = ({
   onSortChange,
   canInstall,
   onInstallApp,
+  voiceEnabled,
+  onToggleVoice,
 }) => {
   const t = TRANSLATIONS[language];
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -76,6 +81,19 @@ export const TopAppBar: React.FC<TopAppBarProps> = ({
           >
             <Search className="w-5 h-5 stroke-[2]" />
           </button>
+
+          {/* Voice mic toggle */}
+          {onToggleVoice && (
+            <button
+              onClick={onToggleVoice}
+              className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center active:scale-95 transition-all"
+              style={{ color: voiceEnabled ? 'var(--accent-color)' : undefined }}
+              aria-label="Voice control"
+              aria-pressed={voiceEnabled}
+            >
+              <Mic className="w-5 h-5" strokeWidth={2} />
+            </button>
+          )}
 
           {/* Sort dropdown trigger */}
           <div className="relative">

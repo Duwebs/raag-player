@@ -1,12 +1,15 @@
 package com.duwebs.raagplayer;
 
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.view.Window;
+import android.webkit.PermissionRequest;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebChromeClient;
 
 public class MainActivity extends BridgeActivity {
     @Override
@@ -24,6 +27,27 @@ public class MainActivity extends BridgeActivity {
             if (controller != null) {
                 controller.setAppearanceLightStatusBars(true);
             }
+        }
+
+        // Grant WebView audio capture so Web Speech Recognition works inside Capacitor APK
+        if (this.bridge != null) {
+            this.bridge.getWebView().setWebChromeClient(new BridgeWebChromeClient(this.bridge) {
+                @Override
+                public void onPermissionRequest(final PermissionRequest request) {
+                    if (request == null) return;
+                    String[] resources = request.getResources();
+                    for (String resource : resources) {
+                        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
+                            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                                    == PackageManager.PERMISSION_GRANTED) {
+                                request.grant(request.getResources());
+                                return;
+                            }
+                        }
+                    }
+                    super.onPermissionRequest(request);
+                }
+            });
         }
 
         handleWidgetLaunchIntent(getIntent());

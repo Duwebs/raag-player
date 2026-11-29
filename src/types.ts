@@ -74,6 +74,7 @@ export interface UserSettings {
   bluetoothEqPreset?: string;
   hiddenTrackIds: string[];
   recentlyDeleted: { track: Track; deletedAt: number }[];
+  handsFreeVoice?: boolean;
 }
 
 export interface LyricLine {

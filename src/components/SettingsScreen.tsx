@@ -15,6 +15,7 @@ import {
   Check,
   RotateCcw,
   Download,
+  Mic,
   Music2,
   RefreshCw,
   Sparkles,
@@ -757,9 +758,28 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             />
           </div>
 
+          {/* Hands-Free Voice Mode */}
+          <div className="flex items-center justify-between pt-3 border-t border-[#1E1E22] min-h-[52px] gap-3">
+            <div>
+              <span className="text-sm font-medium text-white flex items-center gap-1.5">
+                <Mic className="w-4 h-4" style={{ color: 'var(--accent-color)' }} />
+                Hands-Free Voice Mode
+              </span>
+              <span className="text-xs text-zinc-500 block mt-0.5">
+                &quot;Hey Raag&quot; — always listening for voice commands
+              </span>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.handsFreeVoice ?? false}
+              onChange={(e) => onUpdateSettings({ handsFreeVoice: e.target.checked })}
+              className="w-5 h-5 cursor-pointer shrink-0"
+              style={{ accentColor: 'var(--accent-color)' }}
+            />
+          </div>
+
           {/* Headset & Bluetooth Actions */}
-          <div className="space-y-3 pt-3 border-t border-[#1E1E22]">
-            <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+          <div className="space-y-3 pt-3 border-t border-[#1E1E22]">            <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
               <Bluetooth className="w-3.5 h-3.5" style={{ color: 'var(--accent-color)' }} />
               <span>Headset &amp; Bluetooth Actions</span>
             </div>
