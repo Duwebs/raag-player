@@ -19,9 +19,12 @@ import {
   RefreshCw,
   Sparkles,
   AlertCircle,
+  Bluetooth,
+  BatteryLow,
 } from 'lucide-react';
 import { UserSettings, LanguageCode, Track, ListeningStatsStore } from '../types';
 import { TRANSLATIONS } from '../utils/translations';
+import { EQUALIZER_PRESETS } from '../utils/audioEngine';
 import { RaagLogo } from './RaagLogo';
 import { PlaytimeStatsScreen } from './PlaytimeStatsScreen';
 import { AppearanceStudioScreen } from './AppearanceStudioScreen';
@@ -32,6 +35,7 @@ import { normalizeThemeMode } from '../utils/appearanceTheme';
 interface SettingsScreenProps {
   isOpen?: boolean;
   settings: UserSettings;
+  isOledSaverActive?: boolean;
   sleepRemainingSeconds?: number | null;
   listeningStats: ListeningStatsStore;
   tracks: Track[];
@@ -59,6 +63,7 @@ interface SettingsScreenProps {
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   isOpen = true,
   settings,
+  isOledSaverActive = false,
   sleepRemainingSeconds = null,
   listeningStats,
   tracks,
@@ -126,9 +131,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     cozy: 'Medium',
     grid: 'Grid',
   };
-  const activeThemeSummary = `${themeLabels[normalizedSurface]} · ${
-    densityLabels[settings.listDensity || 'cozy'] || 'Medium'
-  }`;
+  const activeThemeSummary = isOledSaverActive
+    ? 'OLED Saver (<20%)'
+    : `${themeLabels[normalizedSurface]} · ${
+        densityLabels[settings.listDensity || 'cozy'] || 'Medium'
+      }`;
 
   const formatCountdown = (totalSeconds: number) => {
     const clamped = Math.max(0, totalSeconds);
@@ -265,6 +272,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               </div>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
+              {isOledSaverActive && (
+                <BatteryLow className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              )}
               <span
                 className="w-2 h-2 rounded-full shrink-0"
                 style={{ backgroundColor: settings.accentColor || '#06B6D4' }}
@@ -667,7 +677,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         backgroundColor="#121214"
         borderColor="#1E1E22"
       >
-        <div className="px-6 pb-6 pt-2 space-y-5">
+        <div className="px-6 pb-6 pt-2 space-y-5 max-h-[78dvh] overflow-y-auto no-scrollbar">
           <h3 className="text-lg font-bold text-white">{t.playbackSettings}</h3>
 
           {/* Speed */}
@@ -745,6 +755,78 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               className="w-full"
               style={{ accentColor: 'var(--accent-color)' }}
             />
+          </div>
+
+          {/* Headset & Bluetooth Actions */}
+          <div className="space-y-3 pt-3 border-t border-[#1E1E22]">
+            <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+              <Bluetooth className="w-3.5 h-3.5" style={{ color: 'var(--accent-color)' }} />
+              <span>Headset &amp; Bluetooth Actions</span>
+            </div>
+
+            {/* Auto-Pause on Disconnect */}
+            <div className="flex items-center justify-between min-h-[44px] gap-3">
+              <div>
+                <span className="text-sm font-medium text-white block">
+                  Auto-Pause on Disconnect
+                </span>
+                <span className="text-xs text-zinc-500">
+                  Pause playback when headphones unplug or Bluetooth disconnects
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.autoPauseOnDisconnect ?? true}
+                onChange={(e) => onUpdateSettings({ autoPauseOnDisconnect: e.target.checked })}
+                className="w-5 h-5 cursor-pointer shrink-0"
+                style={{ accentColor: 'var(--accent-color)' }}
+              />
+            </div>
+
+            {/* Auto-Resume on Connect */}
+            <div className="flex items-center justify-between min-h-[44px] gap-3">
+              <div>
+                <span className="text-sm font-medium text-white block">
+                  Auto-Resume on Connect
+                </span>
+                <span className="text-xs text-zinc-500">
+                  Automatically resume music when Bluetooth or wired audio connects
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.autoResumeOnConnect ?? false}
+                onChange={(e) => onUpdateSettings({ autoResumeOnConnect: e.target.checked })}
+                className="w-5 h-5 cursor-pointer shrink-0"
+                style={{ accentColor: 'var(--accent-color)' }}
+              />
+            </div>
+
+            {/* EQ Preset on Bluetooth Connect */}
+            <div className="space-y-1.5">
+              <label
+                htmlFor="bt-eq-preset-select"
+                className="text-xs font-medium text-zinc-300 block"
+              >
+                EQ Preset on Bluetooth Connect
+              </label>
+              <select
+                id="bt-eq-preset-select"
+                value={settings.bluetoothEqPreset ?? 'keep'}
+                onChange={(e) => onUpdateSettings({ bluetoothEqPreset: e.target.value })}
+                className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#18181C] border border-[#27272F] text-sm text-white focus:outline-none"
+                style={{ accentColor: 'var(--accent-color)' }}
+              >
+                <option value="keep">Keep current EQ</option>
+                {Object.entries(EQUALIZER_PRESETS)
+                  .filter(([key]) => key !== 'custom')
+                  .map(([key, preset]) => (
+                    <option key={key} value={key}>
+                      {preset.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
           </div>
         </div>
       </AnimatedBottomSheet>
@@ -949,6 +1031,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           settings={settings}
           tracks={tracks}
           currentTrack={currentTrack}
+          isOledSaverActive={isOledSaverActive}
           onUpdateSettings={onUpdateSettings}
           onBack={() => setIsAppearanceOpen(false)}
         />

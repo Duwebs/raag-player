@@ -1,4 +1,5 @@
 import { ListDensity, ThemeMode, UserSettings } from '../types';
+import { syncStatusBarAppearance } from './statusBarBridge';
 
 export const DENSITY_STORAGE_KEY = 'raag_list_density';
 export const WALLPAPER_STORAGE_KEY = 'raag_custom_wallpaper';
@@ -76,6 +77,8 @@ export interface SurfacePaletteTokens {
   textMuted: string;
   headerGlass: string;
   miniplayerGlass: string;
+  statusBarBg: string;
+  statusBarBorder: string;
   accentColor: string;
   accentSoft: string;
   accentBorder: string;
@@ -83,25 +86,49 @@ export interface SurfacePaletteTokens {
   accentContrast: '#FFFFFF' | '#09090B';
 }
 
+export interface AppearanceApplyOptions {
+  forceOled?: boolean;
+  isNowPlayingOpen?: boolean;
+  isSplashOrOnboarding?: boolean;
+}
+
 export function computeAppearanceTokens(
   themeMode?: ThemeMode | string,
-  accentHex?: string
+  accentHex?: string,
+  forceOled = false
 ): SurfacePaletteTokens {
-  const isLight = resolveIsLightSurface(themeMode);
+  const isLight = forceOled ? false : resolveIsLightSurface(themeMode);
   const accentColor = accentHex && /^#[0-9A-Fa-f]{6}$/.test(accentHex) ? accentHex : DEFAULT_ACCENT_COLOR;
   const { r, g, b } = parseHexToRgb(accentColor);
 
+  const bgSurface = forceOled ? '#000000' : isLight ? '#F8FAFC' : '#050505';
+  const cardSurface = forceOled ? '#070709' : isLight ? '#FFFFFF' : '#0F0F11';
+  const cardElevated = forceOled ? '#101014' : isLight ? '#F1F5F9' : '#17171C';
+  const borderSubtle = forceOled ? '#18181F' : isLight ? '#E2E8F0' : '#1E1E24';
+  const headerGlass = forceOled
+    ? 'rgba(0, 0, 0, 0.94)'
+    : isLight
+    ? 'rgba(248, 250, 252, 0.90)'
+    : 'rgba(5, 5, 5, 0.88)';
+  const miniplayerGlass = forceOled
+    ? 'rgba(0, 0, 0, 0.96)'
+    : isLight
+    ? 'rgba(255, 255, 255, 0.92)'
+    : 'rgba(18, 18, 22, 0.92)';
+
   return {
     isLight,
-    bgSurface: isLight ? '#F8FAFC' : '#050505',
-    cardSurface: isLight ? '#FFFFFF' : '#0F0F11',
-    cardElevated: isLight ? '#F1F5F9' : '#17171C',
-    borderSubtle: isLight ? '#E2E8F0' : '#1E1E24',
+    bgSurface,
+    cardSurface,
+    cardElevated,
+    borderSubtle,
     textPrimary: isLight ? '#0F172A' : '#F8FAFC',
     textSecondary: isLight ? '#475569' : '#94A3B8',
     textMuted: isLight ? '#64748B' : '#71717A',
-    headerGlass: isLight ? 'rgba(248, 250, 252, 0.88)' : 'rgba(5, 5, 5, 0.88)',
-    miniplayerGlass: isLight ? 'rgba(255, 255, 255, 0.92)' : 'rgba(18, 18, 22, 0.92)',
+    headerGlass,
+    miniplayerGlass,
+    statusBarBg: forceOled ? '#000000' : isLight ? '#EDE9FE' : '#050505',
+    statusBarBorder: !forceOled && isLight ? '#DDD6FE' : 'transparent',
     accentColor,
     accentSoft: `rgba(${r}, ${g}, ${b}, ${isLight ? 0.12 : 0.16})`,
     accentBorder: `rgba(${r}, ${g}, ${b}, ${isLight ? 0.36 : 0.34})`,
@@ -114,9 +141,10 @@ export function computeAppearanceTokens(
  * Applies global CSS theme variables across the entire document without reload.
  */
 export function applyAppearanceCssVariables(
-  settings: Pick<UserSettings, 'theme' | 'accentColor'>
+  settings: Pick<UserSettings, 'theme' | 'accentColor'>,
+  options: AppearanceApplyOptions = {}
 ): SurfacePaletteTokens {
-  const tokens = computeAppearanceTokens(settings.theme, settings.accentColor);
+  const tokens = computeAppearanceTokens(settings.theme, settings.accentColor, Boolean(options.forceOled));
   if (typeof document === 'undefined') return tokens;
 
   const root = document.documentElement;
@@ -135,14 +163,18 @@ export function applyAppearanceCssVariables(
   root.style.setProperty('--text-muted', tokens.textMuted);
   root.style.setProperty('--header-glass', tokens.headerGlass);
   root.style.setProperty('--miniplayer-glass', tokens.miniplayerGlass);
+  root.style.setProperty('--status-bar-bg', tokens.statusBarBg);
+  root.style.setProperty('--status-bar-border', tokens.statusBarBorder);
 
   document.body.style.backgroundColor = tokens.bgSurface;
   document.body.style.color = tokens.textPrimary;
 
-  const themeMeta = document.querySelector('meta[name="theme-color"]');
-  if (themeMeta) {
-    themeMeta.setAttribute('content', tokens.bgSurface);
-  }
+  syncStatusBarAppearance({
+    isLightSurface: tokens.isLight,
+    forceOled: options.forceOled,
+    isNowPlayingOpen: options.isNowPlayingOpen,
+    isSplashOrOnboarding: options.isSplashOrOnboarding,
+  });
 
   return tokens;
 }

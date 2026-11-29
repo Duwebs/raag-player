@@ -79,7 +79,8 @@ public class MediaPlaybackService extends Service {
     private final BroadcastReceiver becomingNoisyReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
+            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())
+                && MediaControlsPlugin.shouldAutoPauseOnDisconnect(MediaPlaybackService.this)) {
                 if (currentIsPlaying) {
                     currentIsPlaying = false;
                     updatePlaybackStateInternal();

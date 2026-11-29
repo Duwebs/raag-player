@@ -21,6 +21,8 @@
   --text-muted: #71717A;
   --header-glass: rgba(5, 5, 5, 0.88);
   --miniplayer-glass: rgba(18, 18, 22, 0.92);
+  --status-bar-bg: #050505;
+  --status-bar-border: transparent;
 }
 
 * {

@@ -11,6 +11,12 @@ export interface WidgetLaunchPayload {
   action: '' | 'play' | 'next' | 'prev';
 }
 
+export interface AudioRouteChangeEvent {
+  connected: boolean;
+  routeType: 'bluetooth' | 'wired';
+  deviceName?: string;
+}
+
 export interface MediaControlsPluginInterface {
   updateMetadata(options: {
     title: string;
@@ -28,9 +34,14 @@ export interface MediaControlsPluginInterface {
   }): Promise<void>;
   stopService(): Promise<void>;
   consumePendingLaunchAction(): Promise<WidgetLaunchPayload>;
+  setAudioBehaviorPreferences(options: { autoPauseOnDisconnect: boolean }): Promise<void>;
   addListener(
     eventName: 'mediaAction',
     listenerFunc: (event: MediaActionEvent) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'audioRouteChange',
+    listenerFunc: (event: AudioRouteChangeEvent) => void
   ): Promise<PluginListenerHandle>;
 }
 
@@ -40,6 +51,7 @@ const MediaControls = registerPlugin<MediaControlsPluginInterface>('MediaControl
     updatePlaybackState: async () => {},
     stopService: async () => {},
     consumePendingLaunchAction: async () => ({ openNowPlaying: false, action: '' }),
+    setAudioBehaviorPreferences: async () => {},
     addListener: async () => ({ remove: async () => {} }),
   },
 });
@@ -133,6 +145,34 @@ export async function subscribeNativeMediaActions(
 
   try {
     const handle = await MediaControls.addListener('mediaAction', onAction);
+    return () => {
+      handle.remove().catch(() => {});
+    };
+  } catch {
+    return () => {};
+  }
+}
+
+export async function syncNativeAudioBehaviorPrefs(
+  autoPauseOnDisconnect: boolean
+): Promise<void> {
+  if (!isMediaPluginReady()) return;
+  try {
+    await MediaControls.setAudioBehaviorPreferences({ autoPauseOnDisconnect });
+  } catch {
+    // Ignore on legacy native hosts
+  }
+}
+
+export async function subscribeNativeAudioRouteChanges(
+  onRouteChange: (event: AudioRouteChangeEvent) => void
+): Promise<() => void> {
+  if (!isMediaPluginReady()) {
+    return () => {};
+  }
+
+  try {
+    const handle = await MediaControls.addListener('audioRouteChange', onRouteChange);
     return () => {
       handle.remove().catch(() => {});
     };

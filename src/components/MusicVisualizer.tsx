@@ -9,16 +9,19 @@ interface LiveVisualizerCanvasProps {
   isPlaying: boolean;
   styleType: VisualizerStyle;
   palette: ExtractedPalette;
+  lowPowerStatic?: boolean;
 }
 
 /**
- * Renders live 60fps audio spectrum / waveform directly above the Now Playing seekbar.
+ * Renders live 60fps audio spectrum / waveform directly above the Now Playing seekbar,
+ * or freezes into a static single-frame waveform bar when Smart OLED Battery Saver (<20%) is active.
  */
 export const LiveVisualizerCanvas: React.FC<LiveVisualizerCanvasProps> = ({
   enabled,
   isPlaying,
   styleType,
   palette,
+  lowPowerStatic = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -28,6 +31,38 @@ export const LiveVisualizerCanvas: React.FC<LiveVisualizerCanvasProps> = ({
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+
+    const rgb = palette.isLight ? '43, 33, 24' : '255, 255, 255';
+
+    // Static single-paint low-power waveform bar (stops rAF loop completely to save battery)
+    if (lowPowerStatic) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const width = canvas.clientWidth || 320;
+      const height = canvas.clientHeight || 44;
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, width, height);
+
+      const barCount = 28;
+      const gap = width / barCount;
+      const barW = Math.max(2.5, gap * 0.52);
+      for (let i = 0; i < barCount; i++) {
+        const envelope = Math.sin((i / (barCount - 1)) * Math.PI);
+        const harmonic = 0.28 + 0.44 * Math.abs(Math.sin(i * 0.55 + 0.4));
+        const h = Math.max(4, (isPlaying ? harmonic : 0.22) * (0.45 + 0.55 * envelope) * (height * 0.72));
+        const x = i * gap + (gap - barW) / 2;
+        const y = height - h;
+        ctx.fillStyle = `rgba(${rgb}, ${isPlaying ? 0.5 : 0.28})`;
+        ctx.beginPath();
+        ctx.roundRect(x, y, barW, h, barW / 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
 
     const freqData = new Uint8Array(64);
     const smoothed = new Float32Array(32);
@@ -173,7 +208,7 @@ export const LiveVisualizerCanvas: React.FC<LiveVisualizerCanvasProps> = ({
 
     rafId = requestAnimationFrame(renderFrame);
     return () => cancelAnimationFrame(rafId);
-  }, [enabled, isPlaying, styleType, palette]);
+  }, [enabled, isPlaying, styleType, palette, lowPowerStatic]);
 
   if (!enabled) return null;
 

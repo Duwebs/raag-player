@@ -1,7 +1,7 @@
 {
   "name": "raag-player",
   "private": true,
-  "version": "1.0.29",
+  "version": "1.0.30",
   "repository": {
     "type": "git",
     "url": "https://github.com/Duwebs/raag-player.git"
@@ -16,6 +16,7 @@
     "@capacitor/app": "^8.1.2",
     "@capacitor/core": "^8.6.2",
     "@capacitor/filesystem": "^8.1.5",
+    "@capacitor/status-bar": "^8.0.4",
     "@capgo/capacitor-updater": "^8.54.2",
     "lucide-react": "^0.475.0",
     "react": "^18.3.1",

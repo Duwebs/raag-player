@@ -16,6 +16,7 @@ import {
   SkipForward,
   Search,
   SlidersHorizontal,
+  BatteryLow,
 } from 'lucide-react';
 import { ListDensity, Track, UserSettings } from '../types';
 import {
@@ -32,6 +33,7 @@ interface AppearanceStudioScreenProps {
   settings: UserSettings;
   tracks: Track[];
   currentTrack: Track | null;
+  isOledSaverActive?: boolean;
   onUpdateSettings: (partial: Partial<UserSettings>) => void;
   onBack: () => void;
 }
@@ -76,6 +78,7 @@ export const AppearanceStudioScreen: React.FC<AppearanceStudioScreenProps> = ({
   settings,
   tracks,
   currentTrack,
+  isOledSaverActive = false,
   onUpdateSettings,
   onBack,
 }) => {
@@ -88,10 +91,11 @@ export const AppearanceStudioScreen: React.FC<AppearanceStudioScreenProps> = ({
   const activeAccent = settings.accentColor || DEFAULT_ACCENT_COLOR;
   const wallpaperBlur = settings.wallpaperBlur ?? 8;
   const wallpaperDim = settings.wallpaperDim ?? 60;
+  const autoOledBatterySaver = settings.autoOledBatterySaver ?? true;
 
   const previewTokens = useMemo(
-    () => computeAppearanceTokens(activeSurface, activeAccent),
-    [activeSurface, activeAccent]
+    () => computeAppearanceTokens(activeSurface, activeAccent, isOledSaverActive),
+    [activeSurface, activeAccent, isOledSaverActive]
   );
 
   const activeSwatch = ACCENT_SWATCHES.find(
@@ -143,6 +147,7 @@ export const AppearanceStudioScreen: React.FC<AppearanceStudioScreenProps> = ({
       wallpaperImage: undefined,
       wallpaperBlur: 8,
       wallpaperDim: 60,
+      autoOledBatterySaver: true,
     });
     setWallpaperError(null);
   };
@@ -482,10 +487,16 @@ export const AppearanceStudioScreen: React.FC<AppearanceStudioScreenProps> = ({
 
         {/* 3. SURFACE MODE SEGMENTED BAR (Dark · Light · System — zero cutoff) */}
         <section className="space-y-1.5 shrink-0">
-          <div className="px-0.5">
+          <div className="flex items-center justify-between gap-2 px-0.5">
             <span className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
               Surface Mode
             </span>
+            {isOledSaverActive && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-400/35 px-2 py-0.5 text-[10px] font-semibold text-amber-300 whitespace-nowrap">
+                <BatteryLow className="w-3 h-3 shrink-0" />
+                <span>OLED Battery Saver Active (&lt;20%)</span>
+              </span>
+            )}
           </div>
 
           <div
@@ -698,6 +709,42 @@ export const AppearanceStudioScreen: React.FC<AppearanceStudioScreenProps> = ({
                 </div>
               </div>
             )}
+
+            {/* Auto OLED Battery Saver Toggle (< 20%) */}
+            <div
+              className="pt-2 border-t flex items-center justify-between gap-3"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <div className="min-w-0 flex-1">
+                <span className="text-xs font-semibold flex items-center gap-1.5">
+                  <BatteryLow className="w-3.5 h-3.5 shrink-0" style={{ color: activeAccent }} />
+                  <span>Auto OLED Saver below 20%</span>
+                </span>
+                <span className="text-[11px] truncate block" style={{ color: 'var(--text-muted)' }}>
+                  Pure #000000 black &amp; static visualizer when unplugged
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoOledBatterySaver}
+                aria-label="Auto OLED Saver below 20%"
+                onClick={() =>
+                  onUpdateSettings({ autoOledBatterySaver: !autoOledBatterySaver })
+                }
+                className="relative w-11 h-6 rounded-full transition-colors shrink-0 p-0.5"
+                style={{
+                  backgroundColor: autoOledBatterySaver ? activeAccent : 'var(--card-elevated)',
+                  border: '1px solid var(--border-subtle)',
+                }}
+              >
+                <span
+                  className={`block w-5 h-5 rounded-full bg-white shadow transition-transform duration-200 ${
+                    autoOledBatterySaver ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
           </div>
         </section>
       </main>

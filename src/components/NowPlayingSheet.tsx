@@ -89,6 +89,7 @@ interface NowPlayingSheetProps {
   onMakeRingtone: (track: Track) => void;
   onSetSleepTimer: (minutes: number | null, endOfTrack?: boolean) => void;
   dynamicGradient?: string;
+  lowPowerMode?: boolean;
 }
 
 const SHEET_EASING = 'cubic-bezier(0.32, 0.72, 0, 1)';
@@ -152,12 +153,13 @@ export const NowPlayingSheet: React.FC<NowPlayingSheetProps> = ({
   onMakeRingtone,
   onSetSleepTimer,
   dynamicGradient,
+  lowPowerMode = false,
 }) => {
   const { shouldRender, isEntered } = useAnimatedPresence(isOpen, SHEET_DURATION_MS);
   const isLandscape = useIsLandscape();
   const t = TRANSLATIONS[language] || TRANSLATIONS.en;
 
-  const [palette, setPalette] = useState<ExtractedPalette>(DEFAULT_DARK_PALETTE);
+  const [extractedPalette, setExtractedPalette] = useState<ExtractedPalette>(DEFAULT_DARK_PALETTE);
   const [imgErr, setImgErr] = useState(false);
 
   // Nested bottom-sheet drawers
@@ -185,10 +187,10 @@ export const NowPlayingSheet: React.FC<NowPlayingSheetProps> = ({
     let cancelled = false;
     if (currentTrack?.coverArt) {
       extractDominantColor(currentTrack.coverArt).then((pal) => {
-        if (!cancelled) setPalette(pal);
+        if (!cancelled) setExtractedPalette(pal);
       });
     } else {
-      setPalette(DEFAULT_DARK_PALETTE);
+      setExtractedPalette(DEFAULT_DARK_PALETTE);
     }
     return () => {
       cancelled = true;
@@ -299,7 +301,20 @@ export const NowPlayingSheet: React.FC<NowPlayingSheetProps> = ({
     }
   };
 
-  const backgroundStyle = currentTrack.coverArt
+  const palette = useMemo<ExtractedPalette>(() => {
+    if (!lowPowerMode) return extractedPalette;
+    return {
+      ...DEFAULT_DARK_PALETTE,
+      solidBackground: '#000000',
+      sheetBackground: '#050507',
+      sheetElevated: '#101014',
+      gradientBackground: 'linear-gradient(180deg, #09090D 0%, #000000 42%, #000000 100%)',
+    };
+  }, [lowPowerMode, extractedPalette]);
+
+  const backgroundStyle = lowPowerMode
+    ? palette.gradientBackground
+    : currentTrack.coverArt
     ? palette.gradientBackground
     : dynamicGradient || palette.gradientBackground;
 
@@ -327,13 +342,13 @@ export const NowPlayingSheet: React.FC<NowPlayingSheetProps> = ({
         willChange: 'transform',
       }}
     >
-      {/* Top Backdrop Scrim for Clean Contrast */}
+      {/* Top Backdrop & Status-Bar Legibility Scrim (edge-to-edge under white status icons) */}
       <div
         className="pointer-events-none absolute inset-0"
         style={{
           background: palette.isLight
-            ? 'radial-gradient(circle at 50% 18%, rgba(255,255,255,0.25), transparent 70%)'
-            : 'radial-gradient(circle at 50% 18%, rgba(255,255,255,0.06), rgba(0,0,0,0.34) 85%)',
+            ? 'linear-gradient(180deg, rgba(0,0,0,0.34) 0%, rgba(0,0,0,0) 14%), radial-gradient(circle at 50% 18%, rgba(255,255,255,0.25), transparent 70%)'
+            : 'radial-gradient(circle at 50% 18%, rgba(255,255,255,0.05), rgba(0,0,0,0.34) 85%)',
         }}
       />
 
@@ -779,11 +794,19 @@ export const NowPlayingSheet: React.FC<NowPlayingSheetProps> = ({
 
             {/* Live Visualizer right above Seekbar */}
             <div>
+              {lowPowerMode && visualizerEnabled && (
+                <div className="mb-1 flex justify-end">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-black/70 border border-amber-400/25 px-2 py-0.5 text-[10px] font-medium text-amber-200/90">
+                    OLED Battery Saver Active (&lt;20%)
+                  </span>
+                </div>
+              )}
               <LiveVisualizerCanvas
                 enabled={visualizerEnabled}
                 isPlaying={isPlaying}
                 styleType={visualizerStyle}
                 palette={palette}
+                lowPowerStatic={lowPowerMode}
               />
 
               {/* Interactive Seekbar */}

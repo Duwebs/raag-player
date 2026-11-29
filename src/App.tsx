@@ -26,8 +26,11 @@ import {
   savePersistedWallpaper,
 } from './utils/appearanceTheme';
 import {
+  AudioRouteChangeEvent,
   consumePendingWidgetLaunch,
+  subscribeNativeAudioRouteChanges,
   subscribeNativeMediaActions,
+  syncNativeAudioBehaviorPrefs,
   updateNativeMediaMetadata,
   updateNativePlaybackState,
 } from './utils/nativeMediaControls';
@@ -72,13 +75,22 @@ import {
   UpdateCheckResult,
   OTA_BUNDLE_URL,
 } from './utils/otaUpdater';
-import { ArrowLeft, Plus, Music } from 'lucide-react';
+import { ArrowLeft, Plus, Music, BatteryLow } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+}
+
+interface BatteryManagerLike extends EventTarget {
+  level: number;
+  charging: boolean;
+}
+
+interface NavigatorWithBattery extends Navigator {
+  getBattery?: () => Promise<BatteryManagerLike>;
 }
 
 const DEFAULT_SETTINGS: UserSettings = {
@@ -104,6 +116,10 @@ const DEFAULT_SETTINGS: UserSettings = {
   equalizerPreset: 'normal',
   visualizerEnabled: false,
   visualizerStyle: 'bars',
+  autoOledBatterySaver: true,
+  autoPauseOnDisconnect: true,
+  autoResumeOnConnect: false,
+  bluetoothEqPreset: 'keep',
   hiddenTrackIds: [],
   recentlyDeleted: [],
 };
@@ -111,6 +127,20 @@ const DEFAULT_SETTINGS: UserSettings = {
 export const App: React.FC = () => {
   // App Settings
   const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
+  const settingsRef = useRef<UserSettings>(settings);
+  settingsRef.current = settings;
+  const updateSettingsRef = useRef<(newPartial: Partial<UserSettings>) => void>(() => {});
+  const showToastRef = useRef<(msg: string, type?: 'info' | 'success' | 'error', durationMs?: number) => void>(() => {});
+  const [batteryState, setBatteryState] = useState<{
+    supported: boolean;
+    level: number;
+    charging: boolean;
+  }>({ supported: false, level: 1, charging: true });
+  const isOledSaverActive =
+    (settings.autoOledBatterySaver ?? true) &&
+    batteryState.supported &&
+    batteryState.level < 0.2 &&
+    !batteryState.charging;
   const [isLoaded, setIsLoaded] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
   const [hasDoneOnboarding, setHasDoneOnboarding] = useState<boolean>(() => {
@@ -321,6 +351,10 @@ export const App: React.FC = () => {
             equalizerPreset: migratedPreset,
             visualizerEnabled: savedVisEnabled,
             visualizerStyle: savedSettings.visualizerStyle || 'bars',
+            autoOledBatterySaver: savedSettings.autoOledBatterySaver ?? true,
+            autoPauseOnDisconnect: savedSettings.autoPauseOnDisconnect ?? true,
+            autoResumeOnConnect: savedSettings.autoResumeOnConnect ?? false,
+            bluetoothEqPreset: savedSettings.bluetoothEqPreset || 'keep',
             playtimeSeconds: Math.max(savedSettings.playtimeSeconds ?? 0, syncedStats.totalSeconds),
           }));
 
@@ -481,16 +515,65 @@ export const App: React.FC = () => {
     return () => clearInterval(interval);
   }, [isPlaying]);
 
-  // 4B. Apply live CSS variables across the entire app without reload
+  // 4B. Apply live CSS variables & sync Android/Web StatusBar cleanly across all states
   useEffect(() => {
-    applyAppearanceCssVariables(settings);
+    const applyOptions = {
+      forceOled: isOledSaverActive,
+      isNowPlayingOpen,
+      isSplashOrOnboarding: showSplash || !hasDoneOnboarding,
+    };
+    applyAppearanceCssVariables(settings, applyOptions);
     if (normalizeThemeMode(settings.theme) === 'system' && typeof window.matchMedia === 'function') {
       const mq = window.matchMedia('(prefers-color-scheme: light)');
-      const onSchemeChange = () => applyAppearanceCssVariables(settings);
+      const onSchemeChange = () => applyAppearanceCssVariables(settings, applyOptions);
       mq.addEventListener('change', onSchemeChange);
       return () => mq.removeEventListener('change', onSchemeChange);
     }
-  }, [settings.theme, settings.accentColor]);
+  }, [
+    settings.theme,
+    settings.accentColor,
+    isOledSaverActive,
+    isNowPlayingOpen,
+    showSplash,
+    hasDoneOnboarding,
+  ]);
+
+  // 4C. Smart Battery-Saver OLED Monitor (<20% unplugged triggers #000000 & static visualizer)
+  useEffect(() => {
+    const nav = typeof navigator !== 'undefined' ? (navigator as NavigatorWithBattery) : null;
+    if (!nav || typeof nav.getBattery !== 'function') return;
+
+    let mounted = true;
+    let batteryObj: BatteryManagerLike | null = null;
+
+    const syncBattery = () => {
+      if (!mounted || !batteryObj) return;
+      setBatteryState({
+        supported: true,
+        level: typeof batteryObj.level === 'number' ? batteryObj.level : 1,
+        charging: Boolean(batteryObj.charging),
+      });
+    };
+
+    nav
+      .getBattery()
+      .then((bat) => {
+        if (!mounted || !bat) return;
+        batteryObj = bat;
+        syncBattery();
+        bat.addEventListener('levelchange', syncBattery);
+        bat.addEventListener('chargingchange', syncBattery);
+      })
+      .catch(() => {});
+
+    return () => {
+      mounted = false;
+      if (batteryObj) {
+        batteryObj.removeEventListener('levelchange', syncBattery);
+        batteryObj.removeEventListener('chargingchange', syncBattery);
+      }
+    };
+  }, []);
 
   // 5. Update dynamic background color when currentTrack changes
   useEffect(() => {
@@ -576,6 +659,165 @@ export const App: React.FC = () => {
       }
     });
   }, [isLoaded, hasDoneOnboarding, tracks.length > 0]);
+
+  // 6D. Headset & Bluetooth Auto-Actions (Native Android AudioDeviceCallback + Web mediaDevices.devicechange)
+  useEffect(() => {
+    syncNativeAudioBehaviorPrefs(settings.autoPauseOnDisconnect ?? true);
+  }, [settings.autoPauseOnDisconnect]);
+
+  const handleExternalAudioRouteChangeRef = useRef<(event: AudioRouteChangeEvent) => void>(() => {});
+  handleExternalAudioRouteChangeRef.current = ({ connected, routeType, deviceName }) => {
+    const latestSettings = settingsRef.current;
+    const audio = audioEngine.getAudioElement();
+    const deviceLabel = deviceName?.trim()
+      ? deviceName.trim()
+      : routeType === 'bluetooth'
+      ? 'Bluetooth audio'
+      : 'Wired headset';
+
+    if (!connected) {
+      if ((latestSettings.autoPauseOnDisconnect ?? true) && !audio.paused) {
+        audio.pause();
+        showToastRef.current(`${deviceLabel} disconnected — Paused`, 'info', 2800);
+      }
+      return;
+    }
+
+    const btPreset = latestSettings.bluetoothEqPreset;
+    const appliedPreset =
+      routeType === 'bluetooth' &&
+      btPreset &&
+      btPreset !== 'keep' &&
+      btPreset in EQUALIZER_PRESETS;
+
+    if (appliedPreset) {
+      audioEngine.setEqualizerEnabled(true);
+      const nextGains = audioEngine.applyPreset(btPreset);
+      updateSettingsRef.current({
+        equalizerEnabled: true,
+        equalizerGains: nextGains,
+        equalizerPreset: btPreset,
+      });
+      const presetName = EQUALIZER_PRESETS[btPreset].name;
+      showToastRef.current(`${deviceLabel} connected • ${presetName} EQ`, 'success', 3200);
+    }
+
+    if (latestSettings.autoResumeOnConnect && currentTrackRef.current && audio.paused) {
+      audioEngine.resumeContext();
+      audio
+        .play()
+        .then(() => {
+          if (!appliedPreset) {
+            showToastRef.current(`${deviceLabel} connected — Resumed`, 'info', 2800);
+          }
+        })
+        .catch(() => {
+          // Ignore browser autoplay block when playback resumes asynchronously
+        });
+    }
+  };
+
+  useEffect(() => {
+    let cleanupNative: (() => void) | null = null;
+    subscribeNativeAudioRouteChanges((evt) => {
+      handleExternalAudioRouteChangeRef.current(evt);
+    }).then((unsub) => {
+      cleanupNative = unsub;
+    });
+    return () => {
+      if (cleanupNative) cleanupNative();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isNativeAndroid()) return;
+    const mediaDevices = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
+    if (!mediaDevices?.enumerateDevices || !mediaDevices.addEventListener) return;
+
+    const isLikelyBluetoothLabel = (label: string) =>
+      /bluetooth|airpods|buds|wf-|wh-|jbl|bose|sony|beats|anker|bt\b|wireless|hands-free|headset/i.test(
+        label
+      );
+    const isLikelyExternalOutput = (dev: MediaDeviceInfo) => {
+      if (dev.kind !== 'audiooutput') return false;
+      if (dev.deviceId === 'default' || dev.deviceId === 'communications') return false;
+      const lbl = (dev.label || '').toLowerCase();
+      if (/built-?in|speaker|internal/i.test(lbl) && !/bluetooth|usb|headphone|headset/i.test(lbl)) {
+        return false;
+      }
+      return true;
+    };
+
+    let knownExternal = new Map<string, { label: string; routeType: 'bluetooth' | 'wired' }>();
+    let initialized = false;
+    let mounted = true;
+
+    const snapshotExternal = async () => {
+      const devices = await mediaDevices.enumerateDevices();
+      const map = new Map<string, { label: string; routeType: 'bluetooth' | 'wired' }>();
+      for (const dev of devices) {
+        if (!isLikelyExternalOutput(dev)) continue;
+        const label = dev.label || 'External audio';
+        const routeType = isLikelyBluetoothLabel(label) ? 'bluetooth' : 'wired';
+        map.set(dev.deviceId || label, { label, routeType });
+      }
+      return map;
+    };
+
+    snapshotExternal()
+      .then((initialMap) => {
+        if (!mounted) return;
+        knownExternal = initialMap;
+        initialized = true;
+      })
+      .catch(() => {});
+
+    const onDeviceChange = async () => {
+      if (!mounted || !initialized) return;
+      try {
+        const nextMap = await snapshotExternal();
+        let added: { label: string; routeType: 'bluetooth' | 'wired' } | null = null;
+        for (const [key, info] of nextMap.entries()) {
+          if (!knownExternal.has(key)) {
+            added = info;
+            break;
+          }
+        }
+
+        let removed: { label: string; routeType: 'bluetooth' | 'wired' } | null = null;
+        for (const [key, info] of knownExternal.entries()) {
+          if (!nextMap.has(key)) {
+            removed = info;
+            break;
+          }
+        }
+
+        knownExternal = nextMap;
+
+        if (added) {
+          handleExternalAudioRouteChangeRef.current({
+            connected: true,
+            routeType: added.routeType,
+            deviceName: added.label,
+          });
+        } else if (removed && nextMap.size === 0) {
+          handleExternalAudioRouteChangeRef.current({
+            connected: false,
+            routeType: removed.routeType,
+            deviceName: removed.label,
+          });
+        }
+      } catch {
+        // ignore enumerateDevices errors
+      }
+    };
+
+    mediaDevices.addEventListener('devicechange', onDeviceChange);
+    return () => {
+      mounted = false;
+      mediaDevices.removeEventListener('devicechange', onDeviceChange);
+    };
+  }, []);
 
   // 7. Capacitor Android Hardware Back Button Cascade (always declared unconditionally above early returns)
   useEffect(() => {
@@ -1195,6 +1437,8 @@ export const App: React.FC = () => {
       return updated;
     });
   };
+  updateSettingsRef.current = updateSettings;
+  showToastRef.current = showAppToast;
 
   // Process imported local audio files
   const processAudioFiles = async (files: FileList | File[]) => {
@@ -1396,7 +1640,11 @@ export const App: React.FC = () => {
     const t = TRANSLATIONS[settings.language];
     const progressPercent = duration > 0 ? (currentTime / duration) * 100 : 0;
     const favoritesCount = tracks.filter((t) => t.isFavorite).length;
-    const appearanceTokens = computeAppearanceTokens(settings.theme, settings.accentColor);
+    const appearanceTokens = computeAppearanceTokens(
+      settings.theme,
+      settings.accentColor,
+      isOledSaverActive
+    );
     const density = settings.listDensity || 'cozy';
     const trackContainerClass =
       density === 'grid'
@@ -1425,7 +1673,9 @@ export const App: React.FC = () => {
           <div
             className="absolute inset-0 transition-colors duration-200"
             style={{
-              backgroundColor: appearanceTokens.isLight
+              backgroundColor: isOledSaverActive
+                ? `rgba(0, 0, 0, ${Math.max(0.75, (settings.wallpaperDim ?? 60) / 100)})`
+                : appearanceTokens.isLight
                 ? `rgba(248, 250, 252, ${(settings.wallpaperDim ?? 60) / 100})`
                 : `rgba(5, 5, 5, ${(settings.wallpaperDim ?? 60) / 100})`,
             }}
@@ -1483,6 +1733,16 @@ export const App: React.FC = () => {
           }}
           favoritesCount={favoritesCount}
         />
+
+        {/* Subtle Smart Battery-Saver OLED Pill (<20% unplugged) */}
+        {isOledSaverActive && (
+          <div className="px-4 pb-1 flex items-center justify-center">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-black border border-amber-400/35 px-3 py-1 text-[11px] font-medium text-amber-300 shadow-sm">
+              <BatteryLow className="w-3.5 h-3.5 shrink-0" />
+              <span>OLED Battery Saver Active (&lt;20%)</span>
+            </div>
+          </div>
+        )}
 
         {/* Group Filter Breadcrumb if drilling into Folder/Artist/Album */}
         {selectedGroup && (
@@ -1714,12 +1974,14 @@ export const App: React.FC = () => {
           }
         }}
         dynamicGradient={dynamicGradient}
+        lowPowerMode={isOledSaverActive}
       />
 
       {/* Directional Slide Settings Panel */}
       <SettingsScreen
         isOpen={isSettingsOpen}
         settings={settings}
+        isOledSaverActive={isOledSaverActive}
         sleepRemainingSeconds={sleepRemainingSeconds}
         listeningStats={listeningStats}
         tracks={tracks}
@@ -1791,7 +2053,7 @@ export const App: React.FC = () => {
       {/* Floating Update Notification Toast */}
       {updateToast && (
         <div
-          className={`fixed top-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full border text-xs font-medium shadow-2xl flex items-center gap-2 animate-in fade-in slide-in-from-top-4 duration-200 max-w-[90vw] ${
+          className={`fixed top-[calc(env(safe-area-inset-top,0px)+14px)] left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full border text-xs font-medium shadow-2xl flex items-center gap-2 animate-in fade-in slide-in-from-top-4 duration-200 max-w-[90vw] ${
             updateStatusType === 'error'
               ? 'bg-[#18181C] border-rose-500/40 text-rose-300'
               : updateStatusType === 'success'
@@ -1817,6 +2079,17 @@ export const App: React.FC = () => {
 
   return (
     <>
+      {!showSplash && hasDoneOnboarding && !isNowPlayingOpen && (
+        <div
+          aria-hidden="true"
+          className="fixed top-0 left-0 right-0 z-[48] pointer-events-none transition-colors duration-200"
+          style={{
+            height: 'env(safe-area-inset-top, 0px)',
+            backgroundColor: 'var(--status-bar-bg)',
+            borderBottom: '1px solid var(--status-bar-border)',
+          }}
+        />
+      )}
       {showSplash && (
         <SplashScreen
           isAppReady={isLoaded}

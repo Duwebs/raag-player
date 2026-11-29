@@ -68,6 +68,10 @@ export interface UserSettings {
   equalizerPreset: string;
   visualizerEnabled: boolean;
   visualizerStyle: VisualizerStyle;
+  autoOledBatterySaver?: boolean;
+  autoPauseOnDisconnect?: boolean;
+  autoResumeOnConnect?: boolean;
+  bluetoothEqPreset?: string;
   hiddenTrackIds: string[];
   recentlyDeleted: { track: Track; deletedAt: number }[];
 }

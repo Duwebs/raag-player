@@ -14,6 +14,11 @@
     "CapacitorUpdater": {
       "autoUpdate": false
     },
+    "StatusBar": {
+      "overlaysWebView": true,
+      "style": "LIGHT",
+      "backgroundColor": "#F8F7FC"
+    },
     "SplashScreen": {
       "backgroundColor": "#F8F7FC",
       "launchAutoHide": true,
