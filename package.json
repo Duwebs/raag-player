@@ -1,7 +1,7 @@
 {
   "name": "raag-player",
   "private": true,
-  "version": "1.0.33",
+  "version": "1.0.34",
   "repository": {
     "type": "git",
     "url": "https://github.com/Duwebs/raag-player.git"

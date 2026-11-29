@@ -458,7 +458,7 @@ export const App: React.FC = () => {
         audio
           .play()
           .then(() => {
-            if (currentTrack) {
+            if (currentTrack && !settings.hiddenTrackIds.includes(currentTrack.id)) {
               currentTrack.playCount += 1;
               dbSaveTrack(currentTrack);
               setListeningStats(recordTrackPlayStart(currentTrack));
@@ -1028,9 +1028,13 @@ export const App: React.FC = () => {
       setIsPlaying(true);
       setDuration(track.duration || audio.duration || 0);
 
-      track.playCount += 1;
-      dbSaveTrack(track);
-      setListeningStats(recordTrackPlayStart(track));
+      // Only record play counts & public stats if track is not in hidden vault
+      const isHiddenTrack = settings.hiddenTrackIds.includes(track.id);
+      if (!isHiddenTrack) {
+        track.playCount += 1;
+        dbSaveTrack(track);
+        setListeningStats(recordTrackPlayStart(track));
+      }
 
       // Preload next track if gapless playback is enabled
       if (settings.gapless) {
@@ -1548,10 +1552,14 @@ export const App: React.FC = () => {
     setHasDoneOnboarding(true);
   };
 
+  // Filter out hidden tracks for public library views (isolation)
+  const publicTracks = useMemo(() => {
+    return tracks.filter((t) => t && !settings.hiddenTrackIds.includes(t.id));
+  }, [tracks, settings.hiddenTrackIds]);
+
   // Filter and sort tracks
   const visibleTracks = useMemo(() => {
-    return tracks
-      .filter((t) => t && !settings.hiddenTrackIds.includes(t.id))
+    return publicTracks
       .filter((t) => {
         if (!searchQuery.trim()) return true;
         const q = searchQuery.toLowerCase();
@@ -1585,7 +1593,7 @@ export const App: React.FC = () => {
         if (sortKey === 'duration') return bDur - aDur;
         return bDate - aDate;
       });
-  }, [tracks, settings.hiddenTrackIds, searchQuery, activeTab, sortKey]);
+  }, [publicTracks, searchQuery, activeTab, sortKey]);
 
   // Playlist management
   const handleCreatePlaylist = () => {
@@ -1673,7 +1681,7 @@ export const App: React.FC = () => {
   } else {
     const t = TRANSLATIONS[settings.language];
     const progressPercent = duration > 0 ? (currentTime / duration) * 100 : 0;
-    const favoritesCount = tracks.filter((t) => t.isFavorite).length;
+    const favoritesCount = publicTracks.filter((t) => t.isFavorite).length;
     const appearanceTokens = computeAppearanceTokens(
       settings.theme,
       settings.accentColor,
@@ -1886,7 +1894,7 @@ export const App: React.FC = () => {
           ) : (
             <GroupedListView
               type={activeTab as 'folders' | 'artists' | 'albums' | 'playlists'}
-              tracks={tracks}
+              tracks={publicTracks}
               playlists={playlists}
               onSelectGroup={(name, groupTracks) => setSelectedGroup({ name, tracks: groupTracks })}
               onCreatePlaylist={handleCreatePlaylist}
@@ -2047,6 +2055,13 @@ export const App: React.FC = () => {
         }}
         hiddenTracks={tracks.filter((t) => settings.hiddenTrackIds.includes(t.id))}
         onUnhideTrack={handleUnhideTrack}
+        onPlayVaultTrack={(track) => {
+          playTrack(track);
+        }}
+        onTogglePlay={handlePlayPause}
+        onShowToast={(msg) => {
+          console.log('[Vault Toast]', msg);
+        }}
         recentlyDeleted={settings.recentlyDeleted}
         onRestoreDeletedTrack={handleRestoreDeletedTrack}
         onPermanentDelete={handlePermanentDelete}

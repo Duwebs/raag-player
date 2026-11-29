@@ -56,6 +56,8 @@ class AudioEngine {
   private filterNodes: BiquadFilterNode[] = [];
   private gainNode: GainNode | null = null;
   private analyserNode: AnalyserNode | null = null;
+  private preAmpGainNode: GainNode | null = null;
+  private limiterNode: DynamicsCompressorNode | null = null;
   private dryGainNode: GainNode | null = null;
   private wetGainNode: GainNode | null = null;
   private delayNode: DelayNode | null = null;
@@ -111,17 +113,33 @@ class AudioEngine {
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioContextClass) return;
 
-      this.audioCtx = new AudioContextClass();
+      // Studio-Grade Clean Audio: latencyHint 'playback' + 48kHz hardware rate to eliminate buffer glitches
+      try {
+        this.audioCtx = new AudioContextClass({ latencyHint: 'playback', sampleRate: 48000 });
+      } catch {
+        try {
+          this.audioCtx = new AudioContextClass({ latencyHint: 'playback' });
+        } catch {
+          this.audioCtx = new AudioContextClass();
+        }
+      }
       if (this.audioCtx.state === 'suspended') {
         this.audioCtx.resume().catch(() => {});
       }
 
       this.sourceNode = this.audioCtx.createMediaElementSource(this.audio);
+
+      // Master Pre-Amp Headroom GainNode (-3.5 dB) to prevent inter-sample clipping on EQ/reverb boosts
+      this.preAmpGainNode = this.audioCtx.createGain();
+      const PREAMP_HEADROOM = Math.pow(10, -3.5 / 20); // -3.5 dBFS (~0.6683)
+      this.preAmpGainNode.gain.setValueAtTime(PREAMP_HEADROOM, this.audioCtx.currentTime);
+      this.sourceNode.connect(this.preAmpGainNode);
+
       this.gainNode = this.audioCtx.createGain();
-      this.gainNode.gain.value = 1.0;
+      this.gainNode.gain.setValueAtTime(1.0, this.audioCtx.currentTime);
 
       this.dryGainNode = this.audioCtx.createGain();
-      this.dryGainNode.gain.value = 1.0;
+      this.dryGainNode.gain.setValueAtTime(1.0, this.audioCtx.currentTime);
 
       // Setup 10-band Equalizer filters
       this.filterNodes = EQUALIZER_FREQUENCIES.map((freq, index) => {
@@ -139,8 +157,8 @@ class AudioEngine {
         return filter;
       });
 
-      // Chain: sourceNode -> Filter 0 ... -> Filter 9
-      let lastNode: AudioNode = this.sourceNode;
+      // Chain: preAmpGainNode -> Filter 0 ... -> Filter 9
+      let lastNode: AudioNode = this.preAmpGainNode;
       for (const filter of this.filterNodes) {
         lastNode.connect(filter);
         lastNode = filter;
@@ -180,9 +198,19 @@ class AudioEngine {
       this.analyserNode.fftSize = 128;
       this.analyserNode.smoothingTimeConstant = 0.82;
 
-      // Master output -> Analyser -> destination
+      // Studio Brickwall Limiter (DynamicsCompressorNode) right before audioCtx.destination
+      // threshold: -1.5dB, knee: 6dB, ratio: 20:1, attack: 2ms, release: 150ms
+      this.limiterNode = this.audioCtx.createDynamicsCompressor();
+      this.limiterNode.threshold.setValueAtTime(-1.5, this.audioCtx.currentTime);
+      this.limiterNode.knee.setValueAtTime(6, this.audioCtx.currentTime);
+      this.limiterNode.ratio.setValueAtTime(20, this.audioCtx.currentTime);
+      this.limiterNode.attack.setValueAtTime(0.002, this.audioCtx.currentTime);
+      this.limiterNode.release.setValueAtTime(0.15, this.audioCtx.currentTime);
+
+      // Master output -> Analyser -> Studio Limiter -> destination
       this.gainNode.connect(this.analyserNode);
-      this.analyserNode.connect(this.audioCtx.destination);
+      this.analyserNode.connect(this.limiterNode);
+      this.limiterNode.connect(this.audioCtx.destination);
 
       this.isGraphConnected = true;
     } catch (err) {
@@ -218,7 +246,7 @@ class AudioEngine {
       this.filterNodes.forEach((filter, idx) => {
         if (filter) {
           const val = this.isEqEnabled ? this.currentGains[idx] ?? 0 : 0;
-          filter.gain.setTargetAtTime(val, this.audioCtx!.currentTime, 0.04);
+          filter.gain.setTargetAtTime(val, this.audioCtx!.currentTime, 0.015);
         }
       });
     }
@@ -287,7 +315,7 @@ class AudioEngine {
 
     if (this.isGraphConnected && this.wetGainNode && this.audioCtx) {
       const targetWet = enabled ? 0.25 : 0.0;
-      this.wetGainNode.gain.setTargetAtTime(targetWet, this.audioCtx.currentTime, 0.08);
+      this.wetGainNode.gain.setTargetAtTime(targetWet, this.audioCtx.currentTime, 0.015);
     }
   }
 
@@ -337,7 +365,7 @@ class AudioEngine {
   public resetMasterGain(): void {
     if (this.isGraphConnected && this.gainNode && this.audioCtx) {
       this.gainNode.gain.cancelScheduledValues(this.audioCtx.currentTime);
-      this.gainNode.gain.setValueAtTime(1.0, this.audioCtx.currentTime);
+      this.gainNode.gain.setTargetAtTime(1.0, this.audioCtx.currentTime, 0.015);
     }
     this.audio.volume = 1.0;
   }
@@ -357,7 +385,11 @@ class AudioEngine {
   }
 
   public setVolume(volume: number): void {
-    this.audio.volume = Math.max(0, Math.min(1, volume));
+    const clamped = Math.max(0, Math.min(1, volume));
+    this.audio.volume = clamped;
+    if (this.isGraphConnected && this.gainNode && this.audioCtx) {
+      this.gainNode.gain.setTargetAtTime(clamped, this.audioCtx.currentTime, 0.015);
+    }
   }
 
   public startSleepTimer(minutes: number, onComplete?: () => void): void {

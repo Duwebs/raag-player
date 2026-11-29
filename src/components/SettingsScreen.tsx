@@ -30,6 +30,7 @@ import { RaagLogo } from './RaagLogo';
 import { PlaytimeStatsScreen } from './PlaytimeStatsScreen';
 import { AppearanceStudioScreen } from './AppearanceStudioScreen';
 import { AnimatedBottomSheet, AnimatedSlidePanel } from './MotionPrimitives';
+import { HiddenVaultSheet } from './HiddenVaultSheet';
 import { formatPlaytime } from '../utils/playtimeStats';
 import { normalizeThemeMode } from '../utils/appearanceTheme';
 
@@ -48,6 +49,9 @@ interface SettingsScreenProps {
   onClearStorage: () => void;
   hiddenTracks: Track[];
   onUnhideTrack: (id: string) => void;
+  onPlayVaultTrack?: (track: Track) => void;
+  onTogglePlay?: () => void;
+  onShowToast?: (msg: string, type?: 'info' | 'success' | 'error') => void;
   recentlyDeleted: { track: Track; deletedAt: number }[];
   onRestoreDeletedTrack: (id: string) => void;
   onPermanentDelete: (id: string) => void;
@@ -76,6 +80,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onClearStorage,
   hiddenTracks,
   onUnhideTrack,
+  onPlayVaultTrack,
+  onTogglePlay,
+  onShowToast,
   recentlyDeleted,
   onRestoreDeletedTrack,
   onPermanentDelete,
@@ -896,44 +903,18 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         </div>
       </AnimatedBottomSheet>
 
-      {/* Hidden Files Modal */}
-      <AnimatedBottomSheet
+      {/* Private PIN-Locked Hidden Vault Sheet */}
+      <HiddenVaultSheet
         isOpen={activeModal === 'hidden'}
         onClose={() => setActiveModal(null)}
-        zIndexClass="z-50"
-        backgroundColor="#121214"
-        borderColor="#1E1E22"
-        maxHeightClass="max-h-[75dvh]"
-      >
-        <div className="px-6 pb-6 pt-2 flex flex-col">
-          <h3 className="text-lg font-bold text-white mb-3">{t.hiddenFiles}</h3>
-          <div className="space-y-2">
-            {hiddenTracks.length > 0 ? (
-              hiddenTracks.map((trk) => (
-                <div
-                  key={trk.id}
-                  className="p-3 bg-[#161619] rounded-xl flex items-center justify-between gap-3"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium text-white truncate">{trk.title}</div>
-                    <div className="text-xs text-zinc-400 truncate">{trk.artist}</div>
-                  </div>
-                  <button
-                    onClick={() => onUnhideTrack(trk.id)}
-                    className="min-h-[44px] px-3.5 rounded-lg bg-blue-600/20 text-[#38BDF8] text-xs font-medium hover:bg-blue-600/30 transition-colors"
-                  >
-                    {t.restore}
-                  </button>
-                </div>
-              ))
-            ) : (
-              <div className="text-center text-zinc-500 py-8 text-sm">
-                No hidden files
-              </div>
-            )}
-          </div>
-        </div>
-      </AnimatedBottomSheet>
+        hiddenTracks={hiddenTracks}
+        onUnhideTrack={onUnhideTrack}
+        currentTrack={currentTrack}
+        isPlaying={isPlaying}
+        onPlayVaultTrack={onPlayVaultTrack}
+        onTogglePlay={onTogglePlay}
+        onShowToast={onShowToast || ((msg) => alert(msg))}
+      />
 
       {/* Recently Deleted Modal */}
       <AnimatedBottomSheet

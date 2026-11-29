@@ -3,13 +3,24 @@ import { ChevronDown, Pause, Play } from 'lucide-react';
 import { Track } from '../types';
 import { RaagLogo } from './RaagLogo';
 
-const SHEET_DURATION_MS = 320;
-const SHEET_EASING = 'cubic-bezier(0.32, 0.72, 0, 1)';
+export const SHEET_OPEN_DURATION_MS = 320;
+export const SHEET_CLOSE_DURATION_MS = 240;
+export const SHEET_OPEN_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
+export const SHEET_CLOSE_EASING = 'cubic-bezier(0.4, 0, 0.2, 1)';
+
+// Legacy exports for backwards compatibility
+export const SHEET_DURATION_MS = SHEET_OPEN_DURATION_MS;
+export const SHEET_EASING = SHEET_OPEN_EASING;
 
 /**
  * Manages mount/enter states so overlays animate cleanly both on enter and exit.
+ * Lark Player style: 320ms springy ease-out on enter, 240ms smooth ease-in on exit.
  */
-export function useAnimatedPresence(isOpen: boolean, durationMs = SHEET_DURATION_MS) {
+export function useAnimatedPresence(
+  isOpen: boolean,
+  enterDurationMs = SHEET_OPEN_DURATION_MS,
+  exitDurationMs = SHEET_CLOSE_DURATION_MS
+) {
   const [shouldRender, setShouldRender] = useState(isOpen);
   const [isEntered, setIsEntered] = useState(false);
 
@@ -29,7 +40,7 @@ export function useAnimatedPresence(isOpen: boolean, durationMs = SHEET_DURATION
       setIsEntered(false);
       timer = window.setTimeout(() => {
         setShouldRender(false);
-      }, durationMs);
+      }, exitDurationMs);
     }
 
     return () => {
@@ -37,7 +48,7 @@ export function useAnimatedPresence(isOpen: boolean, durationMs = SHEET_DURATION
       cancelAnimationFrame(raf2);
       clearTimeout(timer);
     };
-  }, [isOpen, durationMs]);
+  }, [isOpen, enterDurationMs, exitDurationMs]);
 
   return { shouldRender, isEntered };
 }
@@ -93,7 +104,11 @@ export const AnimatedBottomSheet: React.FC<AnimatedBottomSheetProps> = ({
   topBanner,
   children,
 }) => {
-  const { shouldRender, isEntered } = useAnimatedPresence(isOpen);
+  const { shouldRender, isEntered } = useAnimatedPresence(
+    isOpen,
+    SHEET_OPEN_DURATION_MS,
+    SHEET_CLOSE_DURATION_MS
+  );
   const [dragY, setDragY] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const startYRef = useRef(0);
@@ -130,23 +145,40 @@ export const AnimatedBottomSheet: React.FC<AnimatedBottomSheetProps> = ({
     }
   };
 
-  const translateStyle = isEntered
+  // Hardware-accelerated Lark Player style buttery smooth transitions:
+  // Open: 320ms cubic-bezier(0.22, 1, 0.36, 1) | translateY(32px) scale(0.985) -> translateY(0) scale(1)
+  // Close: 240ms cubic-bezier(0.4, 0, 0.2, 1) | translateY(0) -> translateY(24px) scale(0.985) + fade-out
+  const activeDuration = isEntered ? SHEET_OPEN_DURATION_MS : SHEET_CLOSE_DURATION_MS;
+  const activeEasing = isEntered ? SHEET_OPEN_EASING : SHEET_CLOSE_EASING;
+
+  const sheetTransform = isDragging
     ? `translate3d(0, ${dragY}px, 0)`
-    : 'translate3d(0, 100%, 0)';
+    : isEntered
+    ? 'translate3d(0, 0, 0) scale(1)'
+    : 'translate3d(0, 32px, 0) scale(0.985)';
+
+  const sheetOpacity = isDragging
+    ? Math.max(0.4, 1 - dragY / 300)
+    : isEntered
+    ? 1
+    : 0;
 
   return (
     <div
       className={`fixed inset-0 ${zIndexClass} flex flex-col justify-end overflow-hidden`}
       onClick={onClose}
     >
-      {/* Smooth Dimmed Backdrop */}
+      {/* Smooth Dimmed & Blurred Backdrop (12px blur) */}
       <div
-        className="absolute inset-0 backdrop-blur-md transition-opacity"
+        className="absolute inset-0 transition-opacity pointer-events-auto"
         style={{
           backgroundColor: backdropColor,
-          opacity: isEntered ? 1 : 0,
-          transitionDuration: `${SHEET_DURATION_MS}ms`,
-          transitionTimingFunction: SHEET_EASING,
+          backdropFilter: 'blur(12px)',
+          WebkitBackdropFilter: 'blur(12px)',
+          opacity: isEntered && !isDragging ? 1 : isDragging ? Math.max(0.2, 1 - dragY / 250) : 0,
+          transitionDuration: isDragging ? '0ms' : `${activeDuration}ms`,
+          transitionTimingFunction: activeEasing,
+          willChange: 'opacity',
         }}
       />
 
@@ -156,11 +188,12 @@ export const AnimatedBottomSheet: React.FC<AnimatedBottomSheetProps> = ({
           fullHeight ? 'h-full' : ''
         }`}
         style={{
-          transform: translateStyle,
-          transitionProperty: isDragging ? 'none' : 'transform',
-          transitionDuration: `${SHEET_DURATION_MS}ms`,
-          transitionTimingFunction: SHEET_EASING,
-          willChange: 'transform',
+          transform: sheetTransform,
+          opacity: sheetOpacity,
+          transitionProperty: isDragging ? 'none' : 'transform, opacity',
+          transitionDuration: `${activeDuration}ms`,
+          transitionTimingFunction: activeEasing,
+          willChange: 'transform, opacity',
         }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -182,10 +215,11 @@ export const AnimatedBottomSheet: React.FC<AnimatedBottomSheetProps> = ({
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}
               onClick={onClose}
-              className="w-full py-2.5 flex items-center justify-center cursor-grab active:cursor-grabbing touch-none shrink-0"
+              className="w-full pt-3 pb-2 flex flex-col items-center justify-center cursor-grab active:cursor-grabbing touch-none shrink-0"
               aria-label="Drag down or tap to close"
             >
-              <ChevronDown className="w-5 h-5 opacity-40" />
+              <div className="w-10 h-1 rounded-full bg-white/20 hover:bg-white/40 transition-colors mb-1" />
+              <ChevronDown className="w-4 h-4 opacity-40 text-white" />
             </div>
           )}
 
