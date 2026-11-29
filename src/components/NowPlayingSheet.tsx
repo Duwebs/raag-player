@@ -245,6 +245,17 @@ export const NowPlayingSheet: React.FC<NowPlayingSheetProps> = ({
     [parsedLyrics, currentTime]
   );
 
+  const palette = useMemo<ExtractedPalette>(() => {
+    if (!lowPowerMode) return extractedPalette;
+    return {
+      ...DEFAULT_DARK_PALETTE,
+      solidBackground: '#000000',
+      sheetBackground: '#050507',
+      sheetElevated: '#101014',
+      gradientBackground: 'linear-gradient(180deg, #09090D 0%, #000000 42%, #000000 100%)',
+    };
+  }, [lowPowerMode, extractedPalette]);
+
   // Smooth auto-scroll active line in Landscape view
   useEffect(() => {
     if (isLandscape && isOpen && activeLyricIdx >= 0) {
@@ -300,17 +311,6 @@ export const NowPlayingSheet: React.FC<NowPlayingSheetProps> = ({
       setSheetDragY(0);
     }
   };
-
-  const palette = useMemo<ExtractedPalette>(() => {
-    if (!lowPowerMode) return extractedPalette;
-    return {
-      ...DEFAULT_DARK_PALETTE,
-      solidBackground: '#000000',
-      sheetBackground: '#050507',
-      sheetElevated: '#101014',
-      gradientBackground: 'linear-gradient(180deg, #09090D 0%, #000000 42%, #000000 100%)',
-    };
-  }, [lowPowerMode, extractedPalette]);
 
   const backgroundStyle = lowPowerMode
     ? palette.gradientBackground
