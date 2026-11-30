@@ -8,7 +8,9 @@ import {
   RepeatMode,
   ListeningStatsStore,
   VisualizerStyle,
+  SoundStudioState,
 } from './types';
+import { ambienceEngine, DEFAULT_AMBIENCE_MIXER_STATE } from './utils/ambienceEngine';
 import {
   loadListeningStats,
   syncLegacyPlaytime,
@@ -125,6 +127,14 @@ const DEFAULT_SETTINGS: UserSettings = {
   hiddenTrackIds: [],
   recentlyDeleted: [],
   handsFreeVoice: false,
+  soundStudio: {
+    preset: 'normal',
+    reverbMix: 0,
+    speed: 1.0,
+    spatialSpeed: 8,
+    ambience: DEFAULT_AMBIENCE_MIXER_STATE,
+    autoPauseAmbienceWithMusic: true,
+  },
 };
 
 export const App: React.FC = () => {
@@ -360,11 +370,22 @@ export const App: React.FC = () => {
             autoResumeOnConnect: savedSettings.autoResumeOnConnect ?? false,
             bluetoothEqPreset: savedSettings.bluetoothEqPreset || 'keep',
             handsFreeVoice: savedSettings.handsFreeVoice ?? false,
+            soundStudio: savedSettings.soundStudio || prev.soundStudio,
             playtimeSeconds: Math.max(savedSettings.playtimeSeconds ?? 0, syncedStats.totalSeconds),
           }));
 
           audioEngine.setEqualizerGains(normalizedEqGains, migratedEqEnabled);
           audioEngine.setVisualizerEnabled(savedVisEnabled);
+          if (savedSettings.soundStudio) {
+            const ss = savedSettings.soundStudio;
+            audioEngine.setPlaybackRate(ss.speed ?? 1.0, ss.preset !== 'slowed_reverb');
+            audioEngine.setReverbEnabled(ss.reverbMix > 0.05, ss.reverbMix);
+            audioEngine.setSpatial8dEnabled(ss.preset === 'spatial_8d', ss.spatialSpeed || 8);
+            audioEngine.setLofiBassEnabled(ss.preset === 'lofi_bass');
+            if (ss.ambience) {
+              ambienceEngine.sync(ss.ambience);
+            }
+          }
         } else {
           setSettings((prev) => ({
             ...prev,
@@ -433,6 +454,9 @@ export const App: React.FC = () => {
       setIsPlaying(true);
       audioEngine.updateMediaSessionPlaybackState(true);
       audioEngine.updateMediaSessionPositionState();
+      if (settingsRef.current.soundStudio?.autoPauseAmbienceWithMusic) {
+        ambienceEngine.setPaused(false);
+      }
       updateNativePlaybackState(
         true,
         audio.currentTime || 0,
@@ -444,6 +468,9 @@ export const App: React.FC = () => {
       setIsPlaying(false);
       audioEngine.updateMediaSessionPlaybackState(false);
       audioEngine.updateMediaSessionPositionState();
+      if (settingsRef.current.soundStudio?.autoPauseAmbienceWithMusic) {
+        ambienceEngine.setPaused(true);
+      }
       updateNativePlaybackState(
         false,
         audio.currentTime || 0,
@@ -1472,6 +1499,25 @@ export const App: React.FC = () => {
         audioEngine.setVisualizerEnabled(updated.visualizerEnabled);
       }
 
+      if (newPartial.soundStudio !== undefined) {
+        const ss = newPartial.soundStudio;
+        if (ss.speed !== undefined || ss.preset !== undefined) {
+          audioEngine.setPlaybackRate(ss.speed, ss.preset !== 'slowed_reverb');
+        }
+        if (ss.reverbMix !== undefined) {
+          audioEngine.setReverbEnabled(ss.reverbMix > 0.05, ss.reverbMix);
+        }
+        if (ss.preset !== undefined || ss.spatialSpeed !== undefined) {
+          audioEngine.setSpatial8dEnabled(ss.preset === 'spatial_8d', ss.spatialSpeed || 8);
+        }
+        if (ss.preset !== undefined) {
+          audioEngine.setLofiBassEnabled(ss.preset === 'lofi_bass');
+        }
+        if (ss.ambience !== undefined) {
+          ambienceEngine.sync(ss.ambience);
+        }
+      }
+
       return updated;
     });
   };
@@ -2021,6 +2067,19 @@ export const App: React.FC = () => {
         lowPowerMode={isOledSaverActive}
         voiceEnabled={voiceEnabled}
         onToggleVoice={() => setVoiceEnabled((v) => !v)}
+        soundStudioState={
+          settings.soundStudio || {
+            preset: 'normal',
+            reverbMix: 0,
+            speed: 1.0,
+            spatialSpeed: 8,
+            ambience: DEFAULT_AMBIENCE_MIXER_STATE,
+            autoPauseAmbienceWithMusic: true,
+          }
+        }
+        onChangeSoundStudioState={(newState) => {
+          updateSettings({ soundStudio: newState });
+        }}
       />
 
       {/* Aurora Particle-Mesh Voice UI Overlay */}

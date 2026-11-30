@@ -45,6 +45,25 @@ export interface EqualizerPreset {
   gains: number[]; // 10 bands in dB: 31, 63, 125, 250, 500, 1K, 2K, 4K, 8K, 16K Hz
 }
 
+export interface SoundStudioPreset {
+  id: 'normal' | 'slowed_reverb' | 'spatial_8d' | 'lofi_bass';
+  name: string;
+}
+
+export interface SoundStudioState {
+  preset: 'normal' | 'slowed_reverb' | 'spatial_8d' | 'lofi_bass';
+  reverbMix: number; // 0 to 1
+  speed: number; // 0.70 to 1.30
+  spatialSpeed: number; // seconds per cycle (e.g. 4 to 16, default 8)
+  ambience: {
+    rain: { enabled: boolean; volume: number };
+    thunder: { enabled: boolean; volume: number };
+    vinyl: { enabled: boolean; volume: number };
+    fireplace: { enabled: boolean; volume: number };
+  };
+  autoPauseAmbienceWithMusic: boolean;
+}
+
 export interface UserSettings {
   language: LanguageCode;
   hasCompletedOnboarding: boolean;
@@ -75,6 +94,7 @@ export interface UserSettings {
   hiddenTrackIds: string[];
   recentlyDeleted: { track: Track; deletedAt: number }[];
   handsFreeVoice?: boolean;
+  soundStudio?: SoundStudioState;
 }
 
 export interface LyricLine {

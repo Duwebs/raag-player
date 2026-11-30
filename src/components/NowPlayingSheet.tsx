@@ -28,6 +28,8 @@ import {
 } from '../utils/colorExtractor';
 import { TRANSLATIONS } from '../utils/translations';
 import { EqualizerDrawer } from './EqualizerDrawer';
+import { SoundStudioSheet } from './SoundStudioSheet';
+import { SoundStudioState } from '../types';
 import {
   LyricsDrawer,
   getActiveLyricIndex,
@@ -94,6 +96,9 @@ interface NowPlayingSheetProps {
   // Voice UI
   voiceEnabled?: boolean;
   onToggleVoice?: () => void;
+  // Sound Studio
+  soundStudioState: SoundStudioState;
+  onChangeSoundStudioState: (newState: SoundStudioState) => void;
 }
 
 const SHEET_EASING = 'cubic-bezier(0.32, 0.72, 0, 1)';
@@ -160,6 +165,8 @@ export const NowPlayingSheet: React.FC<NowPlayingSheetProps> = ({
   lowPowerMode = false,
   voiceEnabled = false,
   onToggleVoice = () => {},
+  soundStudioState,
+  onChangeSoundStudioState,
 }) => {
   const { shouldRender, isEntered } = useAnimatedPresence(isOpen, SHEET_DURATION_MS);
   const isLandscape = useIsLandscape();
@@ -170,6 +177,7 @@ export const NowPlayingSheet: React.FC<NowPlayingSheetProps> = ({
 
   // Nested bottom-sheet drawers
   const [showEq, setShowEq] = useState(false);
+  const [showSoundStudio, setShowSoundStudio] = useState(false);
   const [showLyrics, setShowLyrics] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
   const [showTrackMenu, setShowTrackMenu] = useState(false);
@@ -221,7 +229,10 @@ export const NowPlayingSheet: React.FC<NowPlayingSheetProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const handleHardwareBack = (e: Event) => {
-      if (showVisualizerPicker) {
+      if (showSoundStudio) {
+        e.preventDefault();
+        setShowSoundStudio(false);
+      } else if (showVisualizerPicker) {
         e.preventDefault();
         setShowVisualizerPicker(false);
       } else if (showTrackMenu) {
@@ -240,7 +251,7 @@ export const NowPlayingSheet: React.FC<NowPlayingSheetProps> = ({
     };
     window.addEventListener('raag:hardware-back', handleHardwareBack);
     return () => window.removeEventListener('raag:hardware-back', handleHardwareBack);
-  }, [isOpen, showVisualizerPicker, showTrackMenu, showEq, showLyrics, showQueue]);
+  }, [isOpen, showSoundStudio, showVisualizerPicker, showTrackMenu, showEq, showLyrics, showQueue]);
 
   const parsedLyrics = useMemo(
     () => parseLyricsLines(currentTrack?.lyrics),
@@ -753,23 +764,40 @@ export const NowPlayingSheet: React.FC<NowPlayingSheetProps> = ({
                 <span>Voice</span>
               </button>
 
-              {/* FX button */}
-              <button
-                onClick={() => setShowVisualizerPicker(true)}
-                className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center active:scale-90 transition-transform"
-                style={{ color: palette.iconColor }}
-                aria-label="Music visualizer"
-                title="Music visualizer"
-              >
-                <span
-                  className={`w-2 h-2 rounded-full mr-1 ${
-                    visualizerEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-white/30'
-                  }`}
-                />
-                <span className="text-[10px] font-bold tracking-wider uppercase opacity-80">
-                  FX
-                </span>
-              </button>
+              {/* FX button - Triggers unified Sound Studio */}
+              {(() => {
+                const isFxActive =
+                  soundStudioState.preset !== 'normal' ||
+                  soundStudioState.ambience.rain.enabled ||
+                  soundStudioState.ambience.thunder.enabled ||
+                  soundStudioState.ambience.vinyl.enabled ||
+                  soundStudioState.ambience.fireplace.enabled;
+
+                return (
+                  <button
+                    onClick={() => setShowSoundStudio(true)}
+                    className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center active:scale-90 transition-all ${
+                      isFxActive
+                        ? 'bg-[#6D28D9]/25 text-[#C084FC] shadow-[0_0_12px_rgba(109,40,217,0.4)]'
+                        : ''
+                    }`}
+                    style={{ color: isFxActive ? '#C084FC' : palette.iconColor }}
+                    aria-label="Sound Studio FX"
+                    title="Sound Studio FX"
+                  >
+                    <span
+                      className={`w-2 h-2 rounded-full mr-1 ${
+                        isFxActive
+                          ? 'bg-[#A855F7] animate-pulse shadow-[0_0_8px_#A855F7]'
+                          : 'bg-white/30'
+                      }`}
+                    />
+                    <span className="text-[10px] font-bold tracking-wider uppercase opacity-90">
+                      FX
+                    </span>
+                  </button>
+                );
+              })()}
             </div>
           </div>
 
@@ -1027,6 +1055,15 @@ export const NowPlayingSheet: React.FC<NowPlayingSheetProps> = ({
       )}
 
       {/* ==================== SLIDING SUB-SHEETS ==================== */}
+      <SoundStudioSheet
+        isOpen={showSoundStudio}
+        onClose={() => setShowSoundStudio(false)}
+        state={soundStudioState}
+        onChangeState={onChangeSoundStudioState}
+        onOpenEqualizer={() => setShowEq(true)}
+        palette={palette}
+      />
+
       <EqualizerDrawer
         isOpen={showEq}
         onClose={() => setShowEq(false)}
@@ -1042,6 +1079,7 @@ export const NowPlayingSheet: React.FC<NowPlayingSheetProps> = ({
         activePreset={activePreset}
         onGainChange={onGainChange}
         onSelectPreset={onSelectPreset}
+        onOpenSoundStudio={() => setShowSoundStudio(true)}
         palette={palette}
       />
 

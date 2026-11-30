@@ -68,6 +68,14 @@ class AudioEngine {
   private currentGains: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   private isEqEnabled = true;
   private isReverbActive = false;
+  private reverbMix = 0.25;
+  private spatial8dActive = false;
+  private spatialCycleSeconds = 8;
+  private spatialPannerNode: StereoPannerNode | null = null;
+  private spatialIntervalId: number | null = null;
+  private lofiBassActive = false;
+  private lofiBassFilter: BiquadFilterNode | null = null;
+  private lofiHighCutFilter: BiquadFilterNode | null = null;
   private isVisualizerActive = false;
   private sleepTimerId: number | null = null;
   private sleepEndTime: number | null = null;
@@ -208,9 +216,38 @@ class AudioEngine {
       this.limiterNode.release.setValueAtTime(0.15, this.audioCtx.currentTime);
 
       // Master output -> Analyser -> Studio Limiter -> destination
-      this.gainNode.connect(this.analyserNode);
+      // With optional StereoPannerNode for 8D Spatial Audio and Lo-Fi filters
+      if (typeof this.audioCtx.createStereoPanner === 'function') {
+        this.spatialPannerNode = this.audioCtx.createStereoPanner();
+        this.spatialPannerNode.pan.setValueAtTime(0, this.audioCtx.currentTime);
+      }
+
+      this.lofiBassFilter = this.audioCtx.createBiquadFilter();
+      this.lofiBassFilter.type = 'lowshelf';
+      this.lofiBassFilter.frequency.setValueAtTime(160, this.audioCtx.currentTime);
+      this.lofiBassFilter.gain.setValueAtTime(this.lofiBassActive ? 6.5 : 0, this.audioCtx.currentTime);
+
+      this.lofiHighCutFilter = this.audioCtx.createBiquadFilter();
+      this.lofiHighCutFilter.type = 'lowpass';
+      this.lofiHighCutFilter.frequency.setValueAtTime(this.lofiBassActive ? 4500 : 20000, this.audioCtx.currentTime);
+
+      // Route: gainNode -> lofiBassFilter -> lofiHighCutFilter -> (spatialPannerNode) -> analyserNode -> limiterNode -> destination
+      this.gainNode.connect(this.lofiBassFilter);
+      this.lofiBassFilter.connect(this.lofiHighCutFilter);
+
+      if (this.spatialPannerNode) {
+        this.lofiHighCutFilter.connect(this.spatialPannerNode);
+        this.spatialPannerNode.connect(this.analyserNode);
+      } else {
+        this.lofiHighCutFilter.connect(this.analyserNode);
+      }
+
       this.analyserNode.connect(this.limiterNode);
       this.limiterNode.connect(this.audioCtx.destination);
+
+      if (this.spatial8dActive) {
+        this.startSpatialPannerLfo();
+      }
 
       this.isGraphConnected = true;
     } catch (err) {
@@ -307,15 +344,98 @@ class AudioEngine {
     this.audio.webkitPreservesPitch = preservesPitch;
   }
 
-  public setReverbEnabled(enabled: boolean): void {
+  public setReverbEnabled(enabled: boolean, mix?: number): void {
     this.isReverbActive = enabled;
+    if (typeof mix === 'number') {
+      this.reverbMix = Math.max(0, Math.min(1, mix));
+    }
     if (enabled) {
       this.connectGraphIfNeeded();
     }
 
     if (this.isGraphConnected && this.wetGainNode && this.audioCtx) {
-      const targetWet = enabled ? 0.25 : 0.0;
+      const targetWet = enabled ? this.reverbMix * 0.45 : 0.0;
       this.wetGainNode.gain.setTargetAtTime(targetWet, this.audioCtx.currentTime, 0.015);
+    }
+  }
+
+  public setReverbMix(mix: number): void {
+    this.reverbMix = Math.max(0, Math.min(1, mix));
+    if (this.isReverbActive) {
+      this.setReverbEnabled(true, mix);
+    }
+  }
+
+  public setSpatial8dEnabled(enabled: boolean, cycleSeconds = 8): void {
+    this.spatial8dActive = enabled;
+    this.spatialCycleSeconds = Math.max(2, Math.min(24, cycleSeconds));
+
+    if (enabled) {
+      this.connectGraphIfNeeded();
+      this.startSpatialPannerLfo();
+    } else {
+      this.stopSpatialPannerLfo();
+    }
+  }
+
+  public setSpatialSpeed(cycleSeconds: number): void {
+    this.spatialCycleSeconds = Math.max(2, Math.min(24, cycleSeconds));
+    if (this.spatial8dActive) {
+      this.startSpatialPannerLfo();
+    }
+  }
+
+  private startSpatialPannerLfo(): void {
+    this.stopSpatialPannerLfo();
+    if (!this.spatialPannerNode || !this.audioCtx) return;
+
+    const startTime = Date.now();
+    const periodMs = this.spatialCycleSeconds * 1000;
+
+    this.spatialIntervalId = window.setInterval(() => {
+      if (!this.spatialPannerNode || !this.audioCtx) return;
+      const elapsed = (Date.now() - startTime) % periodMs;
+      const phase = (elapsed / periodMs) * 2 * Math.PI;
+      const panValue = Math.sin(phase); // -1.0 to 1.0 smoothly
+      try {
+        this.spatialPannerNode.pan.setTargetAtTime(panValue, this.audioCtx.currentTime, 0.04);
+      } catch {
+        // ignore
+      }
+    }, 50);
+  }
+
+  private stopSpatialPannerLfo(): void {
+    if (this.spatialIntervalId !== null) {
+      clearInterval(this.spatialIntervalId);
+      this.spatialIntervalId = null;
+    }
+    if (this.spatialPannerNode && this.audioCtx) {
+      try {
+        this.spatialPannerNode.pan.setTargetAtTime(0, this.audioCtx.currentTime, 0.03);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  public setLofiBassEnabled(enabled: boolean): void {
+    this.lofiBassActive = enabled;
+    if (enabled) {
+      this.connectGraphIfNeeded();
+    }
+
+    if (this.isGraphConnected && this.audioCtx) {
+      if (this.lofiBassFilter) {
+        this.lofiBassFilter.gain.setTargetAtTime(enabled ? 6.5 : 0, this.audioCtx.currentTime, 0.02);
+      }
+      if (this.lofiHighCutFilter) {
+        this.lofiHighCutFilter.frequency.setTargetAtTime(
+          enabled ? 4500 : 20000,
+          this.audioCtx.currentTime,
+          0.02
+        );
+      }
     }
   }
 

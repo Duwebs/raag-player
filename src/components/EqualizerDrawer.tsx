@@ -45,6 +45,7 @@ interface EqualizerDrawerProps {
   activePreset: string;
   onGainChange: (index: number, value: number) => void;
   onSelectPreset: (presetKey: string) => void;
+  onOpenSoundStudio?: () => void;
   palette: ExtractedPalette;
 }
 
@@ -212,6 +213,7 @@ export const EqualizerDrawer: React.FC<EqualizerDrawerProps> = ({
   activePreset,
   onGainChange,
   onSelectPreset,
+  onOpenSoundStudio,
   palette,
 }) => {
   const t = TRANSLATIONS[language];
@@ -272,29 +274,49 @@ export const EqualizerDrawer: React.FC<EqualizerDrawerProps> = ({
             </div>
           </div>
 
-          {/* Master ON/OFF Toggle Switch */}
-          <button
-            onClick={() => onToggleEqEnabled(!eqEnabled)}
-            role="switch"
-            aria-checked={eqEnabled}
-            aria-label="Toggle Equalizer"
-            className="w-12 h-7 rounded-full p-0.5 transition-colors duration-200 flex items-center shrink-0 min-h-[28px]"
-            style={{
-              backgroundColor: eqEnabled
-                ? palette.isLight
-                  ? '#2B2118'
-                  : '#FFFFFF'
-                : 'rgba(128,128,128,0.38)',
-            }}
-          >
-            <span
-              className="w-6 h-6 rounded-full shadow-md transition-transform duration-200"
+          {/* Quick Sound Studio Pill & Master ON/OFF Switch */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            {onOpenSoundStudio && (
+              <button
+                onClick={() => {
+                  onClose();
+                  onOpenSoundStudio();
+                }}
+                className="px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all active:scale-95 border"
+                style={{
+                  backgroundColor: 'rgba(109, 40, 217, 0.18)',
+                  borderColor: 'rgba(168, 85, 247, 0.4)',
+                  color: '#C084FC',
+                }}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Studio FX</span>
+              </button>
+            )}
+
+            <button
+              onClick={() => onToggleEqEnabled(!eqEnabled)}
+              role="switch"
+              aria-checked={eqEnabled}
+              aria-label="Toggle Equalizer"
+              className="w-12 h-7 rounded-full p-0.5 transition-colors duration-200 flex items-center shrink-0 min-h-[28px]"
               style={{
-                backgroundColor: eqEnabled ? palette.sheetBackground : '#FFFFFF',
-                transform: eqEnabled ? 'translateX(20px)' : 'translateX(0px)',
+                backgroundColor: eqEnabled
+                  ? palette.isLight
+                    ? '#2B2118'
+                    : '#FFFFFF'
+                  : 'rgba(128,128,128,0.38)',
               }}
-            />
-          </button>
+            >
+              <span
+                className="w-6 h-6 rounded-full shadow-md transition-transform duration-200"
+                style={{
+                  backgroundColor: eqEnabled ? palette.sheetBackground : '#FFFFFF',
+                  transform: eqEnabled ? 'translateX(20px)' : 'translateX(0px)',
+                }}
+              />
+            </button>
+          </div>
         </div>
 
         {/* 10-Band Vertical Interactive Sliders */}
