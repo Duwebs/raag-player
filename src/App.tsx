@@ -193,6 +193,7 @@ export const App: React.FC = () => {
   const [isNowPlayingOpen, setIsNowPlayingOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const preVoiceVolumeRef = useRef<number>(1.0);
   const [selectedGroup, setSelectedGroup] = useState<{ name: string; tracks: Track[] } | null>(null);
   const [infoModalTrack, setInfoModalTrack] = useState<Track | null>(null);
   const [editingTrack, setEditingTrack] = useState<Track | null>(null);
@@ -1172,16 +1173,44 @@ export const App: React.FC = () => {
         audio.play().catch(console.warn);
         break;
       case 'volumeUp':
-        audio.volume = Math.min(1, audio.volume + 0.15);
+        audioEngine.setVolume(Math.min(1, audio.volume + 0.15));
         break;
       case 'volumeDown':
-        audio.volume = Math.max(0, audio.volume - 0.15);
+        audioEngine.setVolume(Math.max(0, audio.volume - 0.15));
+        break;
+      case 'volumeFull':
+        audioEngine.setVolume(1.0);
+        break;
+      case 'volumeMute':
+        audioEngine.setVolume(0);
+        break;
+      case 'shuffle':
+        setIsShuffle((prev) => !prev);
+        break;
+      case 'repeat':
+        handleCycleRepeatMode();
+        break;
+      case 'like':
+        if (currentTrack) {
+          handleToggleFavorite(currentTrack.id);
+        }
         break;
       case 'playTrack':
         if (cmd.track) playTrack(cmd.track);
         break;
     }
   };
+
+  // Smart Music Ducking while voice listening is active (15% volume)
+  useEffect(() => {
+    const audio = audioEngine.getAudioElement();
+    if (voiceEnabled) {
+      preVoiceVolumeRef.current = audio.volume || 1.0;
+      audioEngine.setVolume(0.15);
+    } else {
+      audioEngine.setVolume(preVoiceVolumeRef.current || 1.0);
+    }
+  }, [voiceEnabled]);
 
   // Keep lockscreen & notification action callbacks always pointing at latest state
   mediaHandlersRef.current = {

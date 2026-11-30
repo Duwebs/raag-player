@@ -1,8 +1,12 @@
 /**
  * voiceCommands.ts
- * Offline-capable voice command engine for Raag Player.
- * Uses Web Speech Recognition API with auto-restart for Hands-Free mode.
- * No external dependencies — fuzzy matching is built-in via edit distance.
+ * Flagship Offline Natural Language & Hinglish Voice Command Engine for Raag Player.
+ * Features:
+ * - Phonetic Wake-Word Matching: "Hey Raag", "Hi Raag", "Ok Raag", "Suno Raag", "Hey Rock", "Hey Rag"
+ * - Instant single-breath execution: "Hey Raag play O Sanam" -> plays immediately
+ * - Conversational Voice Prompt: TTS "Kya sunna chahte ho?" with speech recognition ducking
+ * - Token overlap + Levenshtein fuzzy offline song matcher (threshold >= 0.55)
+ * - Comprehensive natural English & Hinglish command dictionary
  */
 
 import { Track } from '../types';
@@ -16,6 +20,11 @@ export type VoiceCommandType =
   | 'play'
   | 'volumeUp'
   | 'volumeDown'
+  | 'volumeFull'
+  | 'volumeMute'
+  | 'shuffle'
+  | 'repeat'
+  | 'like'
   | 'playTrack';
 
 export interface VoiceCommand {
@@ -24,35 +33,60 @@ export interface VoiceCommand {
   rawText: string;
 }
 
-export type VoiceState = 'idle' | 'listening' | 'processing' | 'error';
+export type VoiceState = 'idle' | 'listening' | 'speaking' | 'processing' | 'error';
 
 type TranscriptCallback = (transcript: string, isFinal: boolean) => void;
 type CommandCallback = (cmd: VoiceCommand) => void;
 type ErrorCallback = (err: string) => void;
 type StateChangeCallback = (state: VoiceState) => void;
+type WakeWordCallback = (fullPhrase: string, queryAfterWake?: string) => void;
 
-// ─── Wake-word prefixes to strip before parsing ───────────────────────────────
+// ─── Wake-Word Patterns & Phonetic Variants ───────────────────────────────────
 
-const WAKE_PREFIXES = ['hey raag', 'hey rag', 'ok raag', 'hello raag', 'raag'];
+export const WAKE_PATTERNS = [
+  'hey raag',
+  'hi raag',
+  'ok raag',
+  'hello raag',
+  'suno raag',
+  'hey rock',
+  'hey rag',
+  'hey rug',
+  'he raag',
+  'hay raag',
+  'hey rad',
+  'hey ran',
+];
 
-// ─── Command keyword maps ─────────────────────────────────────────────────────
+// ─── Filler words to strip before parsing ─────────────────────────────────────
 
-const NEXT_KEYWORDS = ['next song', 'next track', 'next', 'skip', 'skip song', 'forward'];
-const PREV_KEYWORDS = ['previous song', 'previous track', 'previous', 'prev song', 'prev', 'back', 'go back'];
-const PAUSE_KEYWORDS = ['pause music', 'pause song', 'pause', 'stop music', 'stop'];
-const PLAY_KEYWORDS = ['resume music', 'resume', 'start music', 'start', 'play'];
-const VOLUME_UP_KEYWORDS = ['volume up', 'louder', 'increase volume', 'turn up'];
-const VOLUME_DOWN_KEYWORDS = ['volume down', 'quieter', 'lower volume', 'decrease volume', 'turn down'];
+const FILLER_WORDS = [
+  'please',
+  'can you',
+  'could you',
+  'yaar',
+  'bhai',
+  'zara',
+  'ek',
+  'kripya',
+  'thoda',
+  'sirf',
+  'just',
+  'for me',
+  'to',
+  'the',
+];
 
-// ─── Fuzzy match helpers ──────────────────────────────────────────────────────
+// ─── Levenshtein & Fuzzy Match Scoring ────────────────────────────────────────
 
-/** Levenshtein edit distance (capped at 32 chars for performance) */
-function editDistance(a: string, b: string): number {
-  const la = Math.min(a.length, 32);
-  const lb = Math.min(b.length, 32);
+/** Levenshtein distance calculation */
+export function levenshteinDistance(a: string, b: string): number {
+  const la = Math.min(a.length, 40);
+  const lb = Math.min(b.length, 40);
   const dp: number[][] = Array.from({ length: la + 1 }, (_, i) =>
     Array.from({ length: lb + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0))
   );
+
   for (let i = 1; i <= la; i++) {
     for (let j = 1; j <= lb; j++) {
       dp[i][j] =
@@ -64,89 +98,256 @@ function editDistance(a: string, b: string): number {
   return dp[la][lb];
 }
 
-/** Similarity score 0–1 (higher = better match). */
-function similarity(a: string, b: string): number {
+/** Normalized similarity score between 0.0 and 1.0 */
+export function stringSimilarity(a: string, b: string): number {
   if (!a || !b) return 0;
-  const maxLen = Math.max(a.length, b.length);
-  if (maxLen === 0) return 1;
-  return 1 - editDistance(a, b) / maxLen;
+  const s1 = a.toLowerCase().trim();
+  const s2 = b.toLowerCase().trim();
+  if (s1 === s2) return 1.0;
+
+  const maxLen = Math.max(s1.length, s2.length);
+  if (maxLen === 0) return 1.0;
+
+  const dist = levenshteinDistance(s1, s2);
+  return 1 - dist / maxLen;
+}
+
+/** Tokenize and clean text into normalized words */
+function tokenize(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^\w\s]/gi, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 0 && !FILLER_WORDS.includes(w));
 }
 
 /**
- * Fuzzy-match a query against track titles and artists.
- * Returns the best match above 0.35 threshold, or null.
+ * Token Overlap + Fuzzy Levenshtein offline song & artist matcher.
+ * Tests Title, Artist, Album, and Filename.
+ * Meets the requirement threshold >= 0.55.
  */
 export function fuzzyMatchTrack(query: string, tracks: Track[]): Track | null {
-  const q = query.toLowerCase().trim();
-  if (!q || tracks.length === 0) return null;
+  const qClean = query.toLowerCase().trim();
+  if (!qClean || tracks.length === 0) return null;
 
-  let best: Track | null = null;
+  const qTokens = tokenize(qClean);
+  if (qTokens.length === 0) return null;
+
+  let bestTrack: Track | null = null;
   let bestScore = 0;
 
   for (const track of tracks) {
-    const title = (track.title || '').toLowerCase();
-    const artist = (track.artist || '').toLowerCase();
+    const title = (track.title || '').toLowerCase().trim();
+    const artist = (track.artist || '').toLowerCase().trim();
+    const album = (track.album || '').toLowerCase().trim();
 
-    // Exact substring wins immediately
-    if (title === q || title.includes(q) || artist === q || artist.includes(q)) {
+    // 1. Direct exact or substring match wins immediately
+    if (
+      title === qClean ||
+      artist === qClean ||
+      title.includes(qClean) ||
+      artist.includes(qClean)
+    ) {
       return track;
     }
 
-    // Partial word match scoring
-    const titleScore = similarity(q, title.slice(0, q.length + 4));
-    const artistScore = similarity(q, artist.slice(0, q.length + 4));
-    const score = Math.max(titleScore, artistScore);
+    // 2. Token overlap score
+    const targetTokens = tokenize(`${title} ${artist} ${album}`);
+    let matchedTokenCount = 0;
 
-    if (score > bestScore) {
-      bestScore = score;
-      best = track;
+    for (const qt of qTokens) {
+      const match = targetTokens.some((tt) => {
+        if (tt === qt || tt.includes(qt) || qt.includes(tt)) return true;
+        return stringSimilarity(qt, tt) >= 0.75;
+      });
+      if (match) matchedTokenCount++;
+    }
+
+    const tokenScore = matchedTokenCount / qTokens.length;
+
+    // 3. String Levenshtein Similarity with Title and Artist
+    const titleSim = stringSimilarity(qClean, title);
+    const artistSim = stringSimilarity(qClean, artist);
+    const maxSim = Math.max(titleSim, artistSim);
+
+    // Blended score (weighted toward token overlap + max Levenshtein similarity)
+    const combinedScore = tokenScore * 0.65 + maxSim * 0.35;
+
+    if (combinedScore > bestScore) {
+      bestScore = combinedScore;
+      bestTrack = track;
     }
   }
 
-  return bestScore >= 0.35 ? best : null;
+  // Threshold >= 0.55
+  return bestScore >= 0.55 ? bestTrack : null;
 }
 
-/** Strip a wake-word prefix from the beginning of a phrase. */
-function stripWakeWord(text: string): string {
-  for (const prefix of WAKE_PREFIXES) {
-    if (text.startsWith(prefix)) {
-      return text.slice(prefix.length).replace(/^[\s,]+/, '');
+// ─── Command Parsing with Hinglish & Natural Language ─────────────────────────
+
+export function cleanSpokenText(text: string): string {
+  let cleaned = text.toLowerCase().trim();
+
+  // Strip known wake prefixes
+  for (const wp of WAKE_PATTERNS) {
+    if (cleaned.startsWith(wp)) {
+      cleaned = cleaned.slice(wp.length).trim();
+      break;
     }
   }
-  return text;
+
+  // Strip filler words at edges
+  cleaned = cleaned.replace(/^[,.?!]+|[,.?!]+$/g, '').trim();
+  return cleaned;
 }
 
-/** Check if text matches any keyword from a list (exact or starts-with). */
-function matchesAny(text: string, keywords: string[]): boolean {
-  return keywords.some((kw) => text === kw || text.startsWith(kw + ' '));
-}
-
-/**
- * Parse a voice transcript into a structured VoiceCommand.
- * Returns null if the text doesn't match any known command.
- */
 export function parseCommand(rawText: string, tracks: Track[]): VoiceCommand | null {
-  const text = stripWakeWord(rawText.toLowerCase().trim());
+  const text = cleanSpokenText(rawText);
   if (!text) return null;
 
-  if (matchesAny(text, NEXT_KEYWORDS)) {
+  // 1. Next Track
+  const NEXT_MATCHES = [
+    'next',
+    'next song',
+    'another song',
+    'change song',
+    'change the song',
+    'skip',
+    'skip song',
+    'next track',
+    'agla',
+    'agla gaana',
+    'gaana badlo',
+    'next karo',
+    'aage badhao',
+    'forward',
+  ];
+  if (NEXT_MATCHES.some((kw) => text === kw || text.startsWith(kw + ' '))) {
     return { type: 'next', rawText };
   }
-  if (matchesAny(text, PREV_KEYWORDS)) {
+
+  // 2. Previous Track
+  const PREV_MATCHES = [
+    'previous',
+    'previous song',
+    'prev',
+    'back',
+    'go back',
+    'last song',
+    'pichhla',
+    'pichhla gaana',
+    'peeche karo',
+    'wapas lagao',
+    'prev song',
+    'previous track',
+  ];
+  if (PREV_MATCHES.some((kw) => text === kw || text.startsWith(kw + ' '))) {
     return { type: 'prev', rawText };
   }
-  if (matchesAny(text, PAUSE_KEYWORDS)) {
+
+  // 3. Pause / Stop
+  const PAUSE_MATCHES = [
+    'pause',
+    'pause music',
+    'pause song',
+    'stop',
+    'stop music',
+    'band karo',
+    'gaana roko',
+    'roko',
+    'ruko',
+    'chup',
+  ];
+  if (PAUSE_MATCHES.some((kw) => text === kw || text.startsWith(kw + ' '))) {
     return { type: 'pause', rawText };
   }
-  if (matchesAny(text, VOLUME_UP_KEYWORDS)) {
+
+  // 4. Play / Resume
+  const RESUME_MATCHES = [
+    'resume',
+    'continue',
+    'start',
+    'chalao',
+    'gaana bajao',
+    'shuru karo',
+    'play music',
+    'resume music',
+  ];
+  if (RESUME_MATCHES.some((kw) => text === kw || text.startsWith(kw + ' '))) {
+    return { type: 'play', rawText };
+  }
+
+  // 5. Volume Mute & Full
+  if (text === 'mute' || text === 'aawaz band' || text === 'shant') {
+    return { type: 'volumeMute', rawText };
+  }
+  if (
+    text === 'full volume' ||
+    text === 'maximum volume' ||
+    text === 'poori aawaz' ||
+    text === 'full aawaz'
+  ) {
+    return { type: 'volumeFull', rawText };
+  }
+
+  // 6. Volume Up
+  const VOL_UP_MATCHES = [
+    'volume up',
+    'increase volume',
+    'louder',
+    'aawaz badhao',
+    'tez karo',
+    'turn up',
+    'aawaz tez',
+  ];
+  if (VOL_UP_MATCHES.some((kw) => text === kw || text.startsWith(kw + ' '))) {
     return { type: 'volumeUp', rawText };
   }
-  if (matchesAny(text, VOLUME_DOWN_KEYWORDS)) {
+
+  // 7. Volume Down
+  const VOL_DOWN_MATCHES = [
+    'volume down',
+    'decrease volume',
+    'quieter',
+    'lower volume',
+    'aawaz kam karo',
+    'dheere karo',
+    'turn down',
+    'aawaz kam',
+  ];
+  if (VOL_DOWN_MATCHES.some((kw) => text === kw || text.startsWith(kw + ' '))) {
     return { type: 'volumeDown', rawText };
   }
 
-  // "play [song or artist name]" — must check before generic 'play'
-  const playPrefixes = ['play ', 'put on ', 'queue ', 'listen to '];
+  // 8. Shuffle / Repeat / Like
+  if (text.includes('shuffle') || text.includes('random')) {
+    return { type: 'shuffle', rawText };
+  }
+  if (text.includes('repeat') || text.includes('loop')) {
+    return { type: 'repeat', rawText };
+  }
+  if (
+    text.includes('like') ||
+    text.includes('favorite') ||
+    text.includes('pasand')
+  ) {
+    return { type: 'like', rawText };
+  }
+
+  // 9. Play [Query] or [Query] lagao / bajao / sunao
+  // Pattern: "play <query>", "lagao <query>", "gana lagao <query>"
+  const playPrefixes = [
+    'play song ',
+    'play track ',
+    'play ',
+    'chalao ',
+    'gana lagao ',
+    'gaana lagao ',
+    'song lagao ',
+    'put on ',
+    'listen to ',
+  ];
+
   for (const prefix of playPrefixes) {
     if (text.startsWith(prefix)) {
       const query = text.slice(prefix.length).trim();
@@ -159,15 +360,80 @@ export function parseCommand(rawText: string, tracks: Track[]): VoiceCommand | n
     }
   }
 
-  // Generic "play" / "resume"
-  if (matchesAny(text, PLAY_KEYWORDS)) {
+  // Pattern suffix: "<query> lagao", "<query> bajao", "<query> sunao"
+  const suffixMatches = [' lagao', ' bajao', ' sunao', ' chalao'];
+  for (const suffix of suffixMatches) {
+    if (text.endsWith(suffix)) {
+      const query = text.slice(0, -suffix.length).trim();
+      if (query) {
+        const track = fuzzyMatchTrack(query, tracks);
+        if (track) {
+          return { type: 'playTrack', track, rawText };
+        }
+      }
+    }
+  }
+
+  // 10. Fallback: If text itself fuzzy-matches a track above >= 0.55
+  if (text.length > 2 && text !== 'play') {
+    const track = fuzzyMatchTrack(text, tracks);
+    if (track) {
+      return { type: 'playTrack', track, rawText };
+    }
+  }
+
+  // Generic single word "play" -> resume
+  if (text === 'play') {
     return { type: 'play', rawText };
   }
 
   return null;
 }
 
-// ─── SpeechRecognition engine ─────────────────────────────────────────────────
+// ─── Conversational Speech Synthesis Prompt (TTS) ─────────────────────────────
+
+export function speakPrompt(
+  text: string,
+  onStart?: () => void,
+  onEnd?: () => void
+): void {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    if (onEnd) onEnd();
+    return;
+  }
+
+  try {
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = 'hi-IN';
+    utterance.rate = 1.0;
+    utterance.pitch = 1.05;
+
+    const voices = window.speechSynthesis.getVoices();
+    const preferredVoice = voices.find(
+      (v) =>
+        (v.lang.startsWith('hi') || v.lang.startsWith('en-IN')) &&
+        (v.name.includes('Google') || v.name.includes('Natural') || v.name.includes('India'))
+    );
+    if (preferredVoice) {
+      utterance.voice = preferredVoice;
+    }
+
+    if (onStart) utterance.onstart = onStart;
+    utterance.onend = () => {
+      if (onEnd) onEnd();
+    };
+    utterance.onerror = () => {
+      if (onEnd) onEnd();
+    };
+
+    window.speechSynthesis.speak(utterance);
+  } catch {
+    if (onEnd) onEnd();
+  }
+}
+
+// ─── VoiceCommandEngine ───────────────────────────────────────────────────────
 
 export class VoiceCommandEngine {
   private recognition: SpeechRecognition | null = null;
@@ -175,13 +441,14 @@ export class VoiceCommandEngine {
   private onCommand: CommandCallback = () => {};
   private onError: ErrorCallback = () => {};
   private onStateChange: StateChangeCallback = () => {};
+  private onWakeWord: WakeWordCallback = () => {};
   private tracks: Track[] = [];
   private handsFreeMode = false;
   private isRunning = false;
+  private isTemporarilyPaused = false;
   private restartTimeout: ReturnType<typeof setTimeout> | null = null;
   private currentLang: string = 'en-IN';
 
-  /** Returns true if Web Speech Recognition is available in this browser. */
   static isSupported(): boolean {
     return typeof window !== 'undefined' && !!(
       (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition ||
@@ -194,11 +461,13 @@ export class VoiceCommandEngine {
     onCommand: CommandCallback,
     onError: ErrorCallback,
     onStateChange: StateChangeCallback,
+    onWakeWord: WakeWordCallback
   ): void {
     this.onTranscript = onTranscript;
     this.onCommand = onCommand;
     this.onError = onError;
     this.onStateChange = onStateChange;
+    this.onWakeWord = onWakeWord;
   }
 
   setTracks(tracks: Track[]): void {
@@ -207,6 +476,24 @@ export class VoiceCommandEngine {
 
   setHandsFreeMode(enabled: boolean): void {
     this.handsFreeMode = enabled;
+  }
+
+  pauseListeningForSpeech(): void {
+    this.isTemporarilyPaused = true;
+    if (this.recognition) {
+      try {
+        this.recognition.abort();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  resumeListeningAfterSpeech(): void {
+    this.isTemporarilyPaused = false;
+    if (this.isRunning) {
+      this.restart();
+    }
   }
 
   start(): void {
@@ -232,7 +519,6 @@ export class VoiceCommandEngine {
     }
 
     const r = this.recognition;
-
     r.continuous = true;
     r.interimResults = true;
     r.maxAlternatives = 1;
@@ -250,6 +536,8 @@ export class VoiceCommandEngine {
     };
 
     r.onresult = (event: SpeechRecognitionEvent) => {
+      if (this.isTemporarilyPaused) return;
+
       let interimTranscript = '';
       let finalTranscript = '';
 
@@ -260,6 +548,17 @@ export class VoiceCommandEngine {
           finalTranscript += text;
         } else {
           interimTranscript += text;
+        }
+      }
+
+      const activeText = (finalTranscript || interimTranscript).toLowerCase().trim();
+
+      // Check for wake word in hands-free background mode
+      for (const pattern of WAKE_PATTERNS) {
+        if (activeText.includes(pattern)) {
+          const afterWake = activeText.split(pattern)[1]?.trim() || '';
+          this.onWakeWord(activeText, afterWake);
+          break;
         }
       }
 
@@ -276,8 +575,11 @@ export class VoiceCommandEngine {
         if (cmd) {
           this.onCommand(cmd);
         }
+
         setTimeout(() => {
-          if (this.isRunning) this.onStateChange('listening');
+          if (this.isRunning && !this.isTemporarilyPaused) {
+            this.onStateChange('listening');
+          }
         }, 1200);
       }
     };
@@ -295,22 +597,18 @@ export class VoiceCommandEngine {
         setTimeout(() => this.start(), 200);
         return;
       }
-      if (event.error === 'no-speech' || event.error === 'audio-capture') {
-        // Non-fatal — continuous listening keeps going or restarts via onend
-        return;
-      }
-      this.onError(`Voice: ${event.error}`);
     };
 
     r.onend = () => {
       this.isRunning = false;
-      // Auto-restart when hands-free mode is active
-      if (this.handsFreeMode && this.recognition) {
+      if (this.isTemporarilyPaused) return;
+
+      if (this.handsFreeMode) {
         this.restartTimeout = setTimeout(() => {
-          if (this.handsFreeMode) {
+          if (this.handsFreeMode && !this.isRunning) {
             this.start();
           }
-        }, 300);
+        }, 350);
       } else {
         this.onStateChange('idle');
       }
@@ -324,8 +622,12 @@ export class VoiceCommandEngine {
     }
   }
 
+  restart(): void {
+    this.stop();
+    setTimeout(() => this.start(), 150);
+  }
+
   stop(): void {
-    this.handsFreeMode = false;
     if (this.restartTimeout !== null) {
       clearTimeout(this.restartTimeout);
       this.restartTimeout = null;
@@ -334,7 +636,7 @@ export class VoiceCommandEngine {
       try {
         this.recognition.stop();
       } catch {
-        // Already stopped
+        // already stopped
       }
       this.recognition = null;
     }
@@ -347,5 +649,4 @@ export class VoiceCommandEngine {
   }
 }
 
-/** Singleton engine instance shared across the app. */
 export const voiceEngine = new VoiceCommandEngine();

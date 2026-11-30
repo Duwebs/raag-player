@@ -1,12 +1,15 @@
 /**
  * VoiceListeningSheet.tsx
- * Aurora Particle-Mesh "Hey Raag" hands-free voice UI overlay.
- * Features:
- * - Screen-edge Royal Purple / Electric Violet ambient border glow
- * - Frosted bottom dark glass sheet with grabber pill and quick chips
- * - 3D Particle-Mesh Aurora Waveform Canvas (#6D28D9, #A855F7, #6366F1)
- * - Pulsing live microphone icon undulating to RMS mic audio input
- * - Action feedback banner with smooth minimization to a compact badge
+ * Overhauled Flagship Frosted Aurora "Hey Raag" Voice UI Overlay.
+ *
+ * Design Language:
+ * - Royal Purple (#7C3AED / #6D28D9) & Matte Dark (#050505)
+ * - Screen-Edge Ambient Viewport Glow (`box-shadow: inset 0 0 24px rgba(139, 92, 246, 0.45)`)
+ * - Centered Typography: "• HEY RAAG • LISTENING..." & bold white transcript e.g. "“Play O Sanam...”"
+ * - Full-bleed edge-to-edge Aurora Waveform Canvas (zero boxy borders or rectangular backgrounds)
+ * - 32 dense, luminous sine-ribbon curves with hundreds of micro-particles (`globalCompositeOperation = 'lighter'`)
+ * - Live mic RMS reactive undulation + far-field 2.2x gain capture
+ * - Conversational prompt & Smart auto-music ducking (15% volume during listening)
  */
 
 import React, {
@@ -17,7 +20,13 @@ import React, {
 } from 'react';
 import { Mic, X } from 'lucide-react';
 import { Track } from '../types';
-import { VoiceCommand, VoiceCommandEngine, VoiceState, voiceEngine } from '../utils/voiceCommands';
+import {
+  VoiceCommand,
+  VoiceCommandEngine,
+  VoiceState,
+  speakPrompt,
+  voiceEngine,
+} from '../utils/voiceCommands';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -30,147 +39,169 @@ interface VoiceListeningSheetProps {
   onShowToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
 }
 
-// ─── Aurora 3D Particle-Mesh Canvas ───────────────────────────────────────────
+// ─── Luminous Aurora Ribbon Waveform Engine ───────────────────────────────────
 
-const AURORA_COLORS = [
-  '#6D28D9', // Royal Purple
-  '#A855F7', // Electric Violet
-  '#6366F1', // Indigo
-  '#8B5CF6', // Purple Glow
-  '#38BDF8', // Cyan Highlight
-] as const;
+interface RibbonCurve {
+  baseYOffset: number;
+  speed: number;
+  frequency: number;
+  amplitudeScale: number;
+  phase: number;
+  color: string;
+}
 
-interface WaveNode {
+interface SparkleParticle {
   x: number;
   y: number;
-  baseY: number;
-  phase: number;
+  curveIndex: number;
+  curveT: number;
   speed: number;
-  freq: number;
+  size: number;
+  alpha: number;
   color: string;
-  radius: number;
 }
 
-const LAYER_COUNT = 4;
-const NODES_PER_LAYER = 28;
+const RIBBON_COUNT = 32;
+const PARTICLE_COUNT = 160;
 
-function initWaveLayers(width: number, height: number): WaveNode[][] {
-  const layers: WaveNode[][] = [];
-  for (let l = 0; l < LAYER_COUNT; l++) {
-    const nodes: WaveNode[] = [];
-    const color = AURORA_COLORS[l % AURORA_COLORS.length];
-    const baseOffset = (l - (LAYER_COUNT - 1) / 2) * 12;
+const AURORA_PALETTE = [
+  'rgba(124, 58, 237, ', // Royal Purple (#7C3AED)
+  'rgba(168, 85, 247, ', // Electric Violet (#A855F7)
+  'rgba(192, 132, 252, ', // Magenta-Violet (#C084FC)
+  'rgba(99, 102, 241, ',  // Indigo (#6366F1)
+  'rgba(96, 165, 250, ',  // Soft Cyan-Blue (#60A5FA)
+];
 
-    for (let i = 0; i <= NODES_PER_LAYER; i++) {
-      const x = (i / NODES_PER_LAYER) * width;
-      const phase = (i / NODES_PER_LAYER) * Math.PI * 2 + l * 0.8;
-      nodes.push({
-        x,
-        y: height / 2 + baseOffset,
-        baseY: height / 2 + baseOffset,
-        phase,
-        speed: 0.02 + l * 0.007,
-        freq: 1.5 + l * 0.4,
-        color,
-        radius: 1.6 + (l % 2) * 1.2,
-      });
-    }
-    layers.push(nodes);
+function initRibbons(): RibbonCurve[] {
+  const curves: RibbonCurve[] = [];
+  for (let i = 0; i < RIBBON_COUNT; i++) {
+    const p = i / (RIBBON_COUNT - 1);
+    const color = AURORA_PALETTE[i % AURORA_PALETTE.length];
+    curves.push({
+      baseYOffset: (p - 0.5) * 36,
+      speed: 0.018 + (i % 5) * 0.006,
+      frequency: 1.1 + (i % 7) * 0.28,
+      amplitudeScale: 0.65 + Math.sin(p * Math.PI) * 0.6,
+      phase: i * 0.35,
+      color,
+    });
   }
-  return layers;
+  return curves;
 }
 
-interface AuroraCanvasProps {
-  amplitude: number; // 0–1
+function initParticles(curves: RibbonCurve[]): SparkleParticle[] {
+  const particles: SparkleParticle[] = [];
+  for (let i = 0; i < PARTICLE_COUNT; i++) {
+    const curveIndex = Math.floor(Math.random() * curves.length);
+    const curve = curves[curveIndex];
+    particles.push({
+      x: Math.random(),
+      y: 0,
+      curveIndex,
+      curveT: Math.random(),
+      speed: 0.001 + Math.random() * 0.003,
+      size: 1.2 + Math.random() * 1.8,
+      alpha: 0.3 + Math.random() * 0.7,
+      color: curve.color,
+    });
+  }
+  return particles;
+}
+
+interface FullBleedAuroraProps {
+  amplitude: number; // 0..1
   isActive: boolean;
 }
 
-const AuroraCanvas: React.FC<AuroraCanvasProps> = ({ amplitude, isActive }) => {
+const FullBleedAurora: React.FC<FullBleedAuroraProps> = ({ amplitude, isActive }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const layersRef = useRef<WaveNode[][]>([]);
+  const ribbonsRef = useRef<RibbonCurve[]>(initRibbons());
+  const particlesRef = useRef<SparkleParticle[]>([]);
   const rafRef = useRef<number>(0);
-  const tRef = useRef<number>(0);
+  const timeRef = useRef<number>(0);
 
-  const draw = useCallback(() => {
+  useEffect(() => {
+    particlesRef.current = initParticles(ribbonsRef.current);
+  }, []);
+
+  const renderFrame = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const { width, height } = canvas;
+    const width = canvas.width;
+    const height = canvas.height;
+    const midY = height * 0.54;
+
     ctx.clearRect(0, 0, width, height);
 
-    tRef.current += 0.022;
-    const t = tRef.current;
+    timeRef.current += 0.024;
+    const t = timeRef.current;
 
-    // Organic speech activity or gentle idle drift
-    const activeAmp = isActive
-      ? (0.16 + Math.max(amplitude, 0.08) * 0.6) * height
-      : 0.08 * height;
+    // Organic speech amplitude modulation
+    const targetAmp = (0.12 + Math.max(amplitude, 0.08) * 0.88) * (height * 0.42);
 
-    const layers = layersRef.current;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
 
-    layers.forEach((nodes, l) => {
-      const layerAmp = activeAmp * (0.65 + (l / LAYER_COUNT) * 0.5);
+    const ribbons = ribbonsRef.current;
 
-      // Update positions
-      nodes.forEach((node) => {
-        const wave1 = Math.sin(t * node.speed * 45 + node.phase) * layerAmp;
-        const wave2 = Math.cos(t * 1.2 + node.x * 0.015) * (layerAmp * 0.35);
-        node.y = node.baseY + wave1 + wave2;
-      });
+    // 1. Render dense 32 overlapping luminous ribbon curves
+    for (let c = 0; c < ribbons.length; c++) {
+      const r = ribbons[c];
+      const curveAmp = targetAmp * r.amplitudeScale;
 
-      // Draw smooth Bezier curve for each wave ribbon
-      if (nodes.length > 2) {
-        ctx.beginPath();
-        ctx.moveTo(nodes[0].x, nodes[0].y);
-        for (let i = 0; i < nodes.length - 1; i++) {
-          const xc = (nodes[i].x + nodes[i + 1].x) / 2;
-          const yc = (nodes[i].y + nodes[i + 1].y) / 2;
-          ctx.quadraticCurveTo(nodes[i].x, nodes[i].y, xc, yc);
-        }
-        ctx.strokeStyle = nodes[0].color + (isActive ? '88' : '33');
-        ctx.lineWidth = 1.6;
-        ctx.stroke();
+      ctx.beginPath();
+      const steps = 60;
+      for (let s = 0; s <= steps; s++) {
+        const x = (s / steps) * width;
+        const normX = s / steps;
+        // Dual harmonic sine envelope pinched at edges
+        const envelope = Math.sin(normX * Math.PI);
+        const wave1 = Math.sin(t * r.speed * 40 + normX * r.frequency * Math.PI * 2 + r.phase);
+        const wave2 = Math.cos(t * 1.4 + normX * 3.8);
+        const y = midY + r.baseYOffset + (wave1 * 0.75 + wave2 * 0.25) * curveAmp * envelope;
 
-        // Cross-layer mesh links for the 3D ribbon look
-        if (l < layers.length - 1) {
-          const nextLayer = layers[l + 1];
-          ctx.lineWidth = 0.6;
-          for (let i = 0; i < nodes.length; i += 2) {
-            if (nextLayer[i]) {
-              ctx.strokeStyle = nodes[0].color + (isActive ? '35' : '12');
-              ctx.beginPath();
-              ctx.moveTo(nodes[i].x, nodes[i].y);
-              ctx.lineTo(nextLayer[i].x, nextLayer[i].y);
-              ctx.stroke();
-            }
-          }
+        if (s === 0) {
+          ctx.moveTo(x, y);
+        } else {
+          ctx.lineTo(x, y);
         }
       }
 
-      // Draw shimmering particle nodes
-      nodes.forEach((node) => {
-        const dynamicRadius = node.radius * (1 + amplitude * 1.2);
-        const glow = ctx.createRadialGradient(
-          node.x,
-          node.y,
-          0,
-          node.x,
-          node.y,
-          dynamicRadius * 3
-        );
-        glow.addColorStop(0, node.color + 'FF');
-        glow.addColorStop(1, node.color + '00');
+      ctx.strokeStyle = `${r.color}${isActive ? '0.28' : '0.12'})`;
+      ctx.lineWidth = c % 4 === 0 ? 1.8 : 1.1;
+      ctx.stroke();
+    }
 
-        ctx.fillStyle = glow;
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, dynamicRadius, 0, Math.PI * 2);
-        ctx.fill();
-      });
-    });
+    // 2. Render hundreds of glowing micro-particles shimmering along waves
+    const particles = particlesRef.current;
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
+      p.curveT = (p.curveT + p.speed) % 1.0;
+      const x = p.curveT * width;
+      const normX = p.curveT;
+      const r = ribbons[p.curveIndex];
+      const curveAmp = targetAmp * r.amplitudeScale;
+      const envelope = Math.sin(normX * Math.PI);
+      const wave = Math.sin(t * r.speed * 40 + normX * r.frequency * Math.PI * 2 + r.phase);
+      const y = midY + r.baseYOffset + wave * curveAmp * envelope;
 
-    rafRef.current = requestAnimationFrame(draw);
+      const dynamicSize = p.size * (1 + amplitude * 1.4);
+      const glow = ctx.createRadialGradient(x, y, 0, x, y, dynamicSize * 2.8);
+      glow.addColorStop(0, `${p.color}${p.alpha})`);
+      glow.addColorStop(1, `${p.color}0)`);
+
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(x, y, dynamicSize, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+
+    rafRef.current = requestAnimationFrame(renderFrame);
   }, [amplitude, isActive]);
 
   useEffect(() => {
@@ -184,7 +215,6 @@ const AuroraCanvas: React.FC<AuroraCanvasProps> = ({ amplitude, isActive }) => {
       canvas.height = rect.height * dpr;
       const ctx = canvas.getContext('2d');
       if (ctx) ctx.scale(dpr, dpr);
-      layersRef.current = initWaveLayers(rect.width, rect.height);
     };
 
     resize();
@@ -194,27 +224,26 @@ const AuroraCanvas: React.FC<AuroraCanvasProps> = ({ amplitude, isActive }) => {
   }, []);
 
   useEffect(() => {
-    rafRef.current = requestAnimationFrame(draw);
+    rafRef.current = requestAnimationFrame(renderFrame);
     return () => cancelAnimationFrame(rafRef.current);
-  }, [draw]);
+  }, [renderFrame]);
 
   return (
     <canvas
       ref={canvasRef}
-      className="w-full h-full block"
+      className="w-full h-full block pointer-events-none"
       style={{ touchAction: 'none' }}
     />
   );
 };
 
-// ─── Live Mic Input Hook ──────────────────────────────────────────────────────
+// ─── High-Sensitivity Mic Capture Hook (2.2x Far-Field Pickup) ────────────────
 
-function useMicAmplitude(isActive: boolean): number {
+function useHighSensitivityMic(isActive: boolean): number {
   const [amplitude, setAmplitude] = useState(0);
   const streamRef = useRef<MediaStream | null>(null);
-  const analyserRef = useRef<AnalyserNode | null>(null);
-  const rafRef = useRef<number>(0);
   const ctxRef = useRef<AudioContext | null>(null);
+  const rafRef = useRef<number>(0);
 
   useEffect(() => {
     if (!isActive) {
@@ -234,26 +263,43 @@ function useMicAmplitude(isActive: boolean): number {
     let isSubscribed = true;
 
     navigator.mediaDevices
-      ?.getUserMedia({ audio: true, video: false })
+      ?.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+        video: false,
+      })
       .then((stream) => {
         if (!isSubscribed) {
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
         streamRef.current = stream;
-        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         const ctx = new AudioCtx();
         ctxRef.current = ctx;
 
-        const src = ctx.createMediaStreamSource(stream);
+        const source = ctx.createMediaStreamSource(stream);
+
+        // 2.2x High-Sensitivity Far-Field Pre-Gain
+        const gainNode = ctx.createGain();
+        gainNode.gain.setValueAtTime(2.2, ctx.currentTime);
+
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 128;
-        analyser.smoothingTimeConstant = 0.8;
-        src.connect(analyser);
-        analyserRef.current = analyser;
+        analyser.smoothingTimeConstant = 0.82;
+
+        source.connect(gainNode);
+        gainNode.connect(analyser);
 
         const buffer = new Uint8Array(analyser.frequencyBinCount);
-        const sample = () => {
+
+        const tick = () => {
           if (!isSubscribed) return;
           analyser.getByteTimeDomainData(buffer);
           let sumSquares = 0;
@@ -262,18 +308,19 @@ function useMicAmplitude(isActive: boolean): number {
             sumSquares += norm * norm;
           }
           const rms = Math.sqrt(sumSquares / buffer.length);
-          setAmplitude(Math.min(rms * 4.2, 1));
-          rafRef.current = requestAnimationFrame(sample);
+          // Scale to normalized 0..1
+          setAmplitude(Math.min(rms * 4.8, 1));
+          rafRef.current = requestAnimationFrame(tick);
         };
-        rafRef.current = requestAnimationFrame(sample);
+        rafRef.current = requestAnimationFrame(tick);
       })
       .catch(() => {
-        // Fallback gentle wave undulation when mic hardware capture is unavailable
+        // Fallback gentle wave undulation when hardware capture is unavailable
         let phase = 0;
         const sim = () => {
           if (!isSubscribed) return;
           phase += 0.04;
-          const fakeAmp = (Math.sin(phase) + 1) * 0.14;
+          const fakeAmp = (Math.sin(phase) + 1) * 0.16;
           setAmplitude(fakeAmp);
           rafRef.current = requestAnimationFrame(sim);
         };
@@ -297,7 +344,7 @@ function useMicAmplitude(isActive: boolean): number {
   return amplitude;
 }
 
-// ─── Quick Chips Definition ───────────────────────────────────────────────────
+// ─── Quick Chips ──────────────────────────────────────────────────────────────
 
 const QUICK_CHIPS = [
   { label: 'Next song', command: 'next' as const },
@@ -305,7 +352,7 @@ const QUICK_CHIPS = [
   { label: 'Volume up', command: 'volumeUp' as const },
 ] as const;
 
-// ─── Main Component ───────────────────────────────────────────────────────────
+// ─── VoiceListeningSheet Component ────────────────────────────────────────────
 
 export const VoiceListeningSheet: React.FC<VoiceListeningSheetProps> = ({
   isOpen,
@@ -319,36 +366,39 @@ export const VoiceListeningSheet: React.FC<VoiceListeningSheetProps> = ({
   const [voiceState, setVoiceState] = useState<VoiceState>('idle');
   const [commandFeedback, setCommandFeedback] = useState('');
   const [isEntered, setIsEntered] = useState(false);
-  const [isMinimized, setIsMinimized] = useState(false);
-  const amplitude = useMicAmplitude(isOpen);
+  const amplitude = useHighSensitivityMic(isOpen);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasSpokenPromptRef = useRef(false);
 
-  // Reset enter/minimized animation on open
+  // Animate sheet entry
   useEffect(() => {
     if (isOpen) {
-      setIsMinimized(false);
       requestAnimationFrame(() => setIsEntered(true));
+      hasSpokenPromptRef.current = false;
     } else {
       setIsEntered(false);
-      setIsMinimized(false);
     }
   }, [isOpen]);
 
-  // Display feedback then smoothly minimize to compact badge
-  const showFeedback = useCallback((text: string) => {
-    setCommandFeedback(text);
-    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
-    feedbackTimerRef.current = setTimeout(() => {
-      setCommandFeedback('');
-      // Minimize to floating compact pill upon command execution
-      setIsMinimized(true);
-    }, 1500);
-  }, []);
+  // Display feedback, then close sheet
+  const showFeedback = useCallback(
+    (text: string) => {
+      setCommandFeedback(text);
+      if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = setTimeout(() => {
+        setCommandFeedback('');
+        onClose();
+      }, 1400);
+    },
+    [onClose]
+  );
 
-  // Configure voice engine
+  // Setup Voice Engine & Wake-Word
   useEffect(() => {
     if (!isOpen) {
-      voiceEngine.stop();
+      if (!handsFreeMode) {
+        voiceEngine.stop();
+      }
       setTranscript('');
       setVoiceState('idle');
       return;
@@ -370,6 +420,11 @@ export const VoiceListeningSheet: React.FC<VoiceListeningSheetProps> = ({
           play: 'Playback resumed',
           volumeUp: 'Volume increased',
           volumeDown: 'Volume decreased',
+          volumeFull: 'Volume maximum (100%)',
+          volumeMute: 'Playback muted',
+          shuffle: 'Shuffle mode toggled',
+          repeat: 'Repeat mode toggled',
+          like: 'Track saved to favorites',
           playTrack: cmd.track ? `Playing "${cmd.track.title}"` : 'Playing track',
         };
         showFeedback(`✓ ${actionLabels[cmd.type] || 'Action Executed'}`);
@@ -382,6 +437,12 @@ export const VoiceListeningSheet: React.FC<VoiceListeningSheetProps> = ({
         }
       },
       (state) => setVoiceState(state),
+      (_fullPhrase, queryAfterWake) => {
+        // Wake-word detected! If there's an immediate query in the same breath, execute it directly
+        if (queryAfterWake && queryAfterWake.length > 2) {
+          // Handled via standard parseCommand
+        }
+      }
     );
 
     if (!VoiceCommandEngine.isSupported()) {
@@ -392,12 +453,26 @@ export const VoiceListeningSheet: React.FC<VoiceListeningSheetProps> = ({
 
     voiceEngine.start();
 
+    // Conversational prompt on launch if opened freshly
+    if (!hasSpokenPromptRef.current) {
+      hasSpokenPromptRef.current = true;
+      voiceEngine.pauseListeningForSpeech();
+      speakPrompt(
+        'Kya sunna chahte ho?',
+        () => setVoiceState('speaking'),
+        () => {
+          voiceEngine.resumeListeningAfterSpeech();
+          setVoiceState('listening');
+        }
+      );
+    }
+
     return () => {
       if (!handsFreeMode) {
         voiceEngine.stop();
       }
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
   useEffect(() => {
@@ -410,41 +485,10 @@ export const VoiceListeningSheet: React.FC<VoiceListeningSheetProps> = ({
 
   if (!isOpen) return null;
 
-  // Minimized Compact Listening Badge
-  if (isMinimized) {
-    return (
-      <div
-        className="fixed bottom-[calc(env(safe-area-inset-bottom,0px)+5.5rem)] left-1/2 -translate-x-1/2 z-[60] flex items-center gap-2.5 px-4 py-2.5 rounded-full shadow-[0_12px_36px_rgba(109,40,217,0.45)] border backdrop-blur-2xl cursor-pointer select-none animate-in fade-in zoom-in-95 duration-200"
-        style={{
-          backgroundColor: 'rgba(10, 8, 20, 0.92)',
-          borderColor: 'rgba(124, 58, 237, 0.55)',
-        }}
-        onClick={() => setIsMinimized(false)}
-        role="button"
-        tabIndex={0}
-        aria-label="Expand voice assistant"
-      >
-        <span className="w-2.5 h-2.5 rounded-full bg-[#A855F7] animate-pulse" />
-        <Mic className="w-4 h-4 text-[#A855F7]" strokeWidth={2.5} />
-        <span className="text-[11px] font-bold tracking-widest uppercase text-white">
-          Hey Raag • Listening...
-        </span>
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onClose();
-          }}
-          className="ml-1 p-1 rounded-full text-zinc-400 hover:text-white active:scale-90 transition-transform"
-          aria-label="Close voice assistant"
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
-      </div>
-    );
-  }
-
   const statusLabel =
-    voiceState === 'processing'
+    voiceState === 'speaking'
+      ? 'HEY RAAG • SPEAKING...'
+      : voiceState === 'processing'
       ? 'HEY RAAG • PROCESSING...'
       : voiceState === 'error'
       ? 'HEY RAAG • ERROR'
@@ -452,144 +496,137 @@ export const VoiceListeningSheet: React.FC<VoiceListeningSheetProps> = ({
 
   return (
     <>
-      {/* ── Screen-Edge Royal Purple Ambient Glow ── */}
+      {/* ── 1. Screen-Edge Royal Purple Ambient Viewport Glow (Matches Mockup) ── */}
       <div
-        className="fixed inset-0 pointer-events-none z-[60]"
+        className="fixed inset-0 pointer-events-none z-[65]"
         style={{
-          boxShadow:
-            'inset 0 0 60px 10px rgba(109, 40, 217, 0.65), inset 0 0 140px 30px rgba(139, 92, 246, 0.25)',
-          border: '2px solid rgba(139, 92, 246, 0.45)',
+          boxShadow: 'inset 0 0 24px rgba(139, 92, 246, 0.45), inset 0 0 70px rgba(109, 40, 217, 0.35)',
+          border: '2px solid rgba(139, 92, 246, 0.55)',
           borderRadius: 'inherit',
-          transition: 'opacity 320ms cubic-bezier(0.32, 0.72, 0, 1)',
+          transition: 'opacity 320ms cubic-bezier(0.22, 1, 0.36, 1)',
           opacity: isEntered ? 1 : 0,
         }}
         aria-hidden="true"
       />
 
-      {/* ── Tap Outside to Minimize / Dismiss ── */}
+      {/* ── 2. Tap Outside to Dismiss ── */}
       <div
-        className="fixed inset-0 z-[61]"
-        onClick={() => setIsMinimized(true)}
+        className="fixed inset-0 z-[66] bg-black/40 backdrop-blur-[2px] transition-opacity duration-300"
+        style={{ opacity: isEntered ? 1 : 0 }}
+        onClick={onClose}
         aria-hidden="true"
       />
 
-      {/* ── Frosted Dark Glass Sheet ── */}
+      {/* ── 3. Frosted Dark Glass Bottom Sheet ── */}
       <div
-        className="fixed bottom-0 left-0 right-0 z-[62] rounded-t-[32px] overflow-hidden"
+        className="fixed bottom-0 left-0 right-0 z-[67] rounded-t-[32px] overflow-hidden"
         style={{
           background: 'rgba(5, 5, 5, 0.88)',
-          backdropFilter: 'blur(22px)',
-          WebkitBackdropFilter: 'blur(22px)',
-          border: '1px solid rgba(109, 40, 217, 0.35)',
-          borderBottom: 'none',
-          boxShadow: '0 -16px 48px rgba(0, 0, 0, 0.75)',
+          backdropFilter: 'blur(24px)',
+          WebkitBackdropFilter: 'blur(24px)',
+          borderTop: '1px solid rgba(139, 92, 246, 0.35)',
+          boxShadow: '0 -20px 50px rgba(0, 0, 0, 0.8)',
           transform: isEntered ? 'translateY(0)' : 'translateY(100%)',
-          transition: 'transform 320ms cubic-bezier(0.32, 0.72, 0, 1)',
-          paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 20px)',
+          transition: 'transform 320ms cubic-bezier(0.22, 1, 0.36, 1)',
+          paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 24px)',
         }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Grabber Pill */}
         <div
           className="flex justify-center pt-3.5 pb-2 cursor-pointer active:scale-95 transition-transform"
-          onClick={() => setIsMinimized(true)}
-          title="Minimize"
+          onClick={onClose}
+          title="Close voice"
         >
-          <div className="w-12 h-1.5 rounded-full bg-white/25" />
+          <div className="w-11 h-1 rounded-full bg-white/20 hover:bg-white/40 transition-colors" />
         </div>
 
-        <div className="px-5 pt-1 pb-3 space-y-3.5">
-          {/* Quick Command Chips */}
-          <div className="flex items-center gap-2.5 flex-wrap">
-            {QUICK_CHIPS.map(({ label, command }) => (
-              <button
-                key={command}
-                onClick={() =>
-                  onCommand({ type: command, rawText: label.toLowerCase() })
-                }
-                className="px-4 py-2 rounded-full text-xs font-semibold active:scale-95 transition-all min-h-[38px] shadow-sm"
-                style={{
-                  border: '1.5px solid rgba(109, 40, 217, 0.7)',
-                  color: '#C084FC',
-                  backgroundColor: 'rgba(109, 40, 217, 0.12)',
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          {/* Live Status Label with Pulsing Dot */}
-          <div className="flex items-center gap-2 pt-0.5">
-            <span
-              className="w-2.5 h-2.5 rounded-full shrink-0 shadow-[0_0_10px_#6D28D9]"
+        {/* Top Controls: Quick Chips */}
+        <div className="px-5 pt-1 pb-3 flex items-center justify-center gap-2.5">
+          {QUICK_CHIPS.map(({ label, command }) => (
+            <button
+              key={command}
+              onClick={() =>
+                onCommand({ type: command, rawText: label.toLowerCase() })
+              }
+              className="px-4 py-1.5 rounded-full text-xs font-medium active:scale-95 transition-all shadow-sm"
               style={{
-                backgroundColor: voiceState === 'error' ? '#EF4444' : '#6D28D9',
-                animation:
-                  voiceState === 'listening'
-                    ? 'pulse 1.3s cubic-bezier(0.4, 0, 0.6, 1) infinite'
-                    : 'none',
+                border: '1.5px solid rgba(124, 58, 237, 0.65)',
+                color: '#C084FC',
+                backgroundColor: 'rgba(109, 40, 217, 0.12)',
               }}
-            />
-            <span
-              className="text-[11px] font-bold tracking-[0.2em] uppercase"
-              style={{ color: '#A855F7' }}
             >
-              {statusLabel}
-            </span>
-          </div>
+              {label}
+            </button>
+          ))}
+        </div>
 
-          {/* Live Speech Transcript or Action Feedback Text */}
-          <div className="min-h-[44px] flex items-center">
-            {commandFeedback ? (
-              <p className="text-[20px] font-bold text-emerald-400 leading-snug">
-                {commandFeedback}
-              </p>
-            ) : transcript ? (
-              <p className="text-[22px] font-bold text-white tracking-tight leading-snug">
-                {transcript}
-              </p>
-            ) : (
-              <p className="text-[14px] text-zinc-500 italic">
-                “Play O Sanam...” or say “Skip”
-              </p>
-            )}
-          </div>
-
-          {/* 3D Particle-Mesh Aurora Waveform Canvas with Centered Undulating Mic */}
-          <div
-            className="relative rounded-2xl overflow-hidden shadow-inner"
+        {/* Centered Typography: Status Label with Pulsing Dot */}
+        <div className="flex items-center justify-center gap-2 pt-1">
+          <span
+            className="w-2.5 h-2.5 rounded-full shrink-0 shadow-[0_0_12px_#6D28D9]"
             style={{
-              height: 180,
-              backgroundColor: 'rgba(10, 8, 20, 0.6)',
-              border: '1px solid rgba(109, 40, 217, 0.25)',
+              backgroundColor: voiceState === 'error' ? '#EF4444' : '#6D28D9',
+              animation:
+                voiceState === 'listening'
+                  ? 'pulse 1.3s cubic-bezier(0.4, 0, 0.6, 1) infinite'
+                  : 'none',
+            }}
+          />
+          <span
+            className="text-[11px] font-bold tracking-[0.2em] uppercase"
+            style={{ color: '#A855F7' }}
+          >
+            {statusLabel}
+          </span>
+        </div>
+
+        {/* Centered Bold Speech Transcript or Action Feedback */}
+        <div className="px-6 min-h-[48px] flex items-center justify-center text-center mt-1 mb-2">
+          {commandFeedback ? (
+            <p className="text-[20px] font-bold text-emerald-400 tracking-tight leading-snug">
+              {commandFeedback}
+            </p>
+          ) : transcript ? (
+            <p className="text-[24px] font-bold text-white tracking-tight leading-snug">
+              {transcript.startsWith('“') ? transcript : `“${transcript}”`}
+            </p>
+          ) : (
+            <p className="text-[22px] font-bold text-white/90 tracking-tight leading-snug">
+              “Play O Sanam...”
+            </p>
+          )}
+        </div>
+
+        {/* ── 4. Full-Bleed Luminous Aurora Waveform (Zero Boxy Borders) ── */}
+        <div className="relative w-full h-[185px] overflow-hidden">
+          <FullBleedAurora
+            amplitude={amplitude}
+            isActive={voiceState === 'listening' || voiceState === 'speaking'}
+          />
+
+          {/* Centered Glowing Microphone Icon Reacting to RMS Mic Amplitude */}
+          <div
+            className="absolute inset-0 flex items-center justify-center pointer-events-none"
+            style={{
+              transform: `translateY(${-amplitude * 6}px) scale(${1 + amplitude * 0.28})`,
+              transition: 'transform 60ms ease-out',
             }}
           >
-            <AuroraCanvas
-              amplitude={amplitude}
-              isActive={voiceState === 'listening'}
-            />
-
-            {/* Glowing Centered Mic Icon */}
             <div
-              className="absolute inset-0 flex items-center justify-center pointer-events-none"
+              className="w-14 h-14 rounded-full flex items-center justify-center p-3.5"
               style={{
-                transform: `scale(${1 + amplitude * 0.35})`,
-                transition: 'transform 80ms ease-out',
+                background:
+                  'radial-gradient(circle, rgba(124, 58, 237, 0.95) 0%, rgba(109, 40, 217, 0.45) 55%, transparent 100%)',
+                boxShadow: `0 0 ${24 + amplitude * 40}px rgba(139, 92, 246, ${
+                  0.65 + amplitude * 0.35
+                })`,
               }}
             >
-              <div
-                className="w-13 h-13 rounded-full flex items-center justify-center p-3.5"
-                style={{
-                  background:
-                    'radial-gradient(circle, rgba(109, 40, 217, 0.95) 0%, rgba(124, 58, 237, 0.45) 55%, transparent 100%)',
-                  boxShadow: `0 0 ${20 + amplitude * 36}px rgba(109, 40, 217, ${
-                    0.6 + amplitude * 0.4
-                  })`,
-                }}
-              >
-                <Mic className="w-6 h-6 text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.6)]" strokeWidth={2.4} />
-              </div>
+              <Mic
+                className="w-6 h-6 text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]"
+                strokeWidth={2.5}
+              />
             </div>
           </div>
         </div>
