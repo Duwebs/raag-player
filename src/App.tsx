@@ -136,6 +136,7 @@ const DEFAULT_SETTINGS: UserSettings = {
     reverbMix: 0,
     speed: 1.0,
     spatialSpeed: 8,
+    lofiGrooveVolume: 0.65,
     ambience: DEFAULT_AMBIENCE_MIXER_STATE,
     autoPauseAmbienceWithMusic: true,
   },
@@ -389,6 +390,7 @@ export const App: React.FC = () => {
             audioEngine.setPlaybackRate(ss.speed ?? 1.0, ss.preset !== 'slowed_reverb');
             audioEngine.setReverbEnabled(ss.reverbMix > 0.05, ss.reverbMix);
             audioEngine.setSpatial8dEnabled(ss.preset === 'spatial_8d', ss.spatialSpeed || 8);
+            audioEngine.setLofiGrooveVolume(ss.lofiGrooveVolume ?? 0.65);
             audioEngine.setLofiBassEnabled(ss.preset === 'lofi_bass');
             if (ss.ambience) {
               ambienceEngine.sync(ss.ambience);
@@ -1566,6 +1568,9 @@ export const App: React.FC = () => {
         }
         if (ss.preset !== undefined || ss.spatialSpeed !== undefined) {
           audioEngine.setSpatial8dEnabled(ss.preset === 'spatial_8d', ss.spatialSpeed || 8);
+        }
+        if (ss.lofiGrooveVolume !== undefined) {
+          audioEngine.setLofiGrooveVolume(ss.lofiGrooveVolume);
         }
         if (ss.preset !== undefined) {
           audioEngine.setLofiBassEnabled(ss.preset === 'lofi_bass');

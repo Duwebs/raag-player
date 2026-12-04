@@ -1,4 +1,5 @@
 import { EqualizerPreset, Track } from '../types';
+import { createHallImpulseResponse, getLofiGrooveBuffer } from './lofiGrooveEngine';
 
 export const EQUALIZER_FREQUENCIES = [31, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 export const EQUALIZER_BAND_LABELS = ['31', '63', '125', '250', '500', '1K', '2K', '4K', '8K', '16K'];
@@ -60,9 +61,7 @@ class AudioEngine {
   private limiterNode: DynamicsCompressorNode | null = null;
   private dryGainNode: GainNode | null = null;
   private wetGainNode: GainNode | null = null;
-  private delayNode: DelayNode | null = null;
-  private feedbackGainNode: GainNode | null = null;
-  private reverbFilterNode: BiquadFilterNode | null = null;
+  private convolverNode: ConvolverNode | null = null;
   private preloadAudio: HTMLAudioElement | null = null;
   private isGraphConnected = false;
   private currentGains: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -74,8 +73,13 @@ class AudioEngine {
   private spatialPannerNode: StereoPannerNode | null = null;
   private spatialIntervalId: number | null = null;
   private lofiBassActive = false;
+  private lofiGrooveVolume = 0.65;
+  private lofiHighPassFilter: BiquadFilterNode | null = null;
+  private lofiLowMidFilter: BiquadFilterNode | null = null;
   private lofiBassFilter: BiquadFilterNode | null = null;
   private lofiHighCutFilter: BiquadFilterNode | null = null;
+  private lofiGrooveSource: AudioBufferSourceNode | null = null;
+  private lofiGrooveGainNode: GainNode | null = null;
   private isVisualizerActive = false;
   private sleepTimerId: number | null = null;
   private sleepEndTime: number | null = null;
@@ -89,6 +93,11 @@ class AudioEngine {
     // Let HTML5 audio play natively by default with zero crackling / glitching
     // @ts-expect-error preservesPitch property
     this.audio.preservesPitch = true;
+
+    // Sync Lo-Fi Groove accompaniment with music play/pause
+    this.audio.addEventListener('play', () => this.syncLofiGroovePlayback());
+    this.audio.addEventListener('pause', () => this.syncLofiGroovePlayback());
+    this.audio.addEventListener('ended', () => this.syncLofiGroovePlayback());
   }
 
   public getAudioElement(): HTMLAudioElement {
@@ -176,29 +185,18 @@ class AudioEngine {
       lastNode.connect(this.dryGainNode);
       this.dryGainNode.connect(this.gainNode);
 
-      // Lightweight stereo Feedback Delay Reverb:
-      // DelayNode(0.18s) + GainNode(0.22) + BiquadFilterNode lowpass at 2800Hz
-      this.delayNode = this.audioCtx.createDelay(1.0);
-      this.delayNode.delayTime.value = 0.18;
-
-      this.reverbFilterNode = this.audioCtx.createBiquadFilter();
-      this.reverbFilterNode.type = 'lowpass';
-      this.reverbFilterNode.frequency.value = 2800;
-
-      this.feedbackGainNode = this.audioCtx.createGain();
-      this.feedbackGainNode.gain.value = 0.22;
+      // Lush 2.8s Stereo Hall ConvolverNode Reverb
+      this.convolverNode = this.audioCtx.createConvolver();
+      this.convolverNode.buffer = createHallImpulseResponse(this.audioCtx, 2.8, 2.4);
 
       this.wetGainNode = this.audioCtx.createGain();
-      this.wetGainNode.gain.value = this.isReverbActive ? 0.25 : 0.0;
+      this.wetGainNode.gain.setValueAtTime(
+        this.isReverbActive ? this.reverbMix * 0.72 : 0.0,
+        this.audioCtx.currentTime
+      );
 
-      // Reverb feedback loop: EQ output -> delay -> lowpass -> feedback -> delay
-      lastNode.connect(this.delayNode);
-      this.delayNode.connect(this.reverbFilterNode);
-      this.reverbFilterNode.connect(this.feedbackGainNode);
-      this.feedbackGainNode.connect(this.delayNode);
-
-      // Reverb wet output: lowpass -> wetGain -> master gain
-      this.reverbFilterNode.connect(this.wetGainNode);
+      lastNode.connect(this.convolverNode);
+      this.convolverNode.connect(this.wetGainNode);
       this.wetGainNode.connect(this.gainNode);
 
       // Real-time AnalyserNode for Music Visualizers
@@ -216,23 +214,48 @@ class AudioEngine {
       this.limiterNode.release.setValueAtTime(0.15, this.audioCtx.currentTime);
 
       // Master output -> Analyser -> Studio Limiter -> destination
-      // With optional StereoPannerNode for 8D Spatial Audio and Lo-Fi filters
+      // With optional StereoPannerNode for 8D Spatial Audio and Bollywood Lo-Fi warmth filters
       if (typeof this.audioCtx.createStereoPanner === 'function') {
         this.spatialPannerNode = this.audioCtx.createStereoPanner();
         this.spatialPannerNode.pan.setValueAtTime(0, this.audioCtx.currentTime);
       }
 
+      this.lofiHighPassFilter = this.audioCtx.createBiquadFilter();
+      this.lofiHighPassFilter.type = 'highpass';
+      this.lofiHighPassFilter.frequency.setValueAtTime(
+        this.lofiBassActive ? 85 : 20,
+        this.audioCtx.currentTime
+      );
+
+      this.lofiLowMidFilter = this.audioCtx.createBiquadFilter();
+      this.lofiLowMidFilter.type = 'peaking';
+      this.lofiLowMidFilter.frequency.setValueAtTime(240, this.audioCtx.currentTime);
+      this.lofiLowMidFilter.Q.setValueAtTime(1.0, this.audioCtx.currentTime);
+      this.lofiLowMidFilter.gain.setValueAtTime(
+        this.lofiBassActive ? 3.0 : 0,
+        this.audioCtx.currentTime
+      );
+
       this.lofiBassFilter = this.audioCtx.createBiquadFilter();
       this.lofiBassFilter.type = 'lowshelf';
       this.lofiBassFilter.frequency.setValueAtTime(160, this.audioCtx.currentTime);
-      this.lofiBassFilter.gain.setValueAtTime(this.lofiBassActive ? 6.5 : 0, this.audioCtx.currentTime);
+      this.lofiBassFilter.gain.setValueAtTime(
+        this.lofiBassActive ? 3.5 : 0,
+        this.audioCtx.currentTime
+      );
 
       this.lofiHighCutFilter = this.audioCtx.createBiquadFilter();
       this.lofiHighCutFilter.type = 'lowpass';
-      this.lofiHighCutFilter.frequency.setValueAtTime(this.lofiBassActive ? 4500 : 20000, this.audioCtx.currentTime);
+      this.lofiHighCutFilter.Q.setValueAtTime(0.7, this.audioCtx.currentTime);
+      this.lofiHighCutFilter.frequency.setValueAtTime(
+        this.lofiBassActive ? 5200 : 20000,
+        this.audioCtx.currentTime
+      );
 
-      // Route: gainNode -> lofiBassFilter -> lofiHighCutFilter -> (spatialPannerNode) -> analyserNode -> limiterNode -> destination
-      this.gainNode.connect(this.lofiBassFilter);
+      // Route: gainNode -> lofiHighPass -> lofiLowMid -> lofiBass -> lofiHighCut -> (spatialPanner) -> analyser -> limiter -> destination
+      this.gainNode.connect(this.lofiHighPassFilter);
+      this.lofiHighPassFilter.connect(this.lofiLowMidFilter);
+      this.lofiLowMidFilter.connect(this.lofiBassFilter);
       this.lofiBassFilter.connect(this.lofiHighCutFilter);
 
       if (this.spatialPannerNode) {
@@ -245,11 +268,20 @@ class AudioEngine {
       this.analyserNode.connect(this.limiterNode);
       this.limiterNode.connect(this.audioCtx.destination);
 
+      // Lo-Fi Groove accompaniment bus (-3.5 dB headroom -> brickwall limiter)
+      const grooveHeadroom = this.audioCtx.createGain();
+      grooveHeadroom.gain.setValueAtTime(PREAMP_HEADROOM, this.audioCtx.currentTime);
+      this.lofiGrooveGainNode = this.audioCtx.createGain();
+      this.lofiGrooveGainNode.gain.setValueAtTime(0, this.audioCtx.currentTime);
+      this.lofiGrooveGainNode.connect(grooveHeadroom);
+      grooveHeadroom.connect(this.limiterNode);
+
       if (this.spatial8dActive) {
         this.startSpatialPannerLfo();
       }
 
       this.isGraphConnected = true;
+      this.syncLofiGroovePlayback();
     } catch (err) {
       console.warn("Could not connect Web Audio API graph:", err);
     }
@@ -354,7 +386,7 @@ class AudioEngine {
     }
 
     if (this.isGraphConnected && this.wetGainNode && this.audioCtx) {
-      const targetWet = enabled ? this.reverbMix * 0.45 : 0.0;
+      const targetWet = enabled ? this.reverbMix * 0.72 : 0.0;
       this.wetGainNode.gain.setTargetAtTime(targetWet, this.audioCtx.currentTime, 0.015);
     }
   }
@@ -419,6 +451,51 @@ class AudioEngine {
     }
   }
 
+  private syncLofiGroovePlayback(): void {
+    if (!this.isGraphConnected || !this.audioCtx || !this.lofiGrooveGainNode) return;
+
+    const shouldPlay = this.lofiBassActive && !this.audio.paused && this.lofiGrooveVolume > 0.01;
+    const targetGain = shouldPlay ? this.lofiGrooveVolume * 0.55 : 0;
+
+    if (shouldPlay && !this.lofiGrooveSource) {
+      const sr = this.audioCtx.sampleRate || 44100;
+      void getLofiGrooveBuffer(sr).then((buf) => {
+        if (!buf || !this.audioCtx || !this.lofiGrooveGainNode || this.lofiGrooveSource) return;
+        if (!this.lofiBassActive || this.audio.paused) return;
+
+        const src = this.audioCtx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        src.connect(this.lofiGrooveGainNode);
+        src.start(0);
+        this.lofiGrooveSource = src;
+        this.lofiGrooveGainNode.gain.setTargetAtTime(
+          this.lofiGrooveVolume * 0.55,
+          this.audioCtx.currentTime,
+          0.08
+        );
+      });
+      return;
+    }
+
+    this.lofiGrooveGainNode.gain.setTargetAtTime(targetGain, this.audioCtx.currentTime, 0.05);
+
+    if (!this.lofiBassActive && this.lofiGrooveSource) {
+      try {
+        this.lofiGrooveSource.stop();
+        this.lofiGrooveSource.disconnect();
+      } catch {
+        // ignore
+      }
+      this.lofiGrooveSource = null;
+    }
+  }
+
+  public setLofiGrooveVolume(volume: number): void {
+    this.lofiGrooveVolume = Math.max(0, Math.min(1, volume));
+    this.syncLofiGroovePlayback();
+  }
+
   public setLofiBassEnabled(enabled: boolean): void {
     this.lofiBassActive = enabled;
     if (enabled) {
@@ -426,16 +503,20 @@ class AudioEngine {
     }
 
     if (this.isGraphConnected && this.audioCtx) {
+      const t = this.audioCtx.currentTime;
+      if (this.lofiHighPassFilter) {
+        this.lofiHighPassFilter.frequency.setTargetAtTime(enabled ? 85 : 20, t, 0.02);
+      }
+      if (this.lofiLowMidFilter) {
+        this.lofiLowMidFilter.gain.setTargetAtTime(enabled ? 3.0 : 0, t, 0.02);
+      }
       if (this.lofiBassFilter) {
-        this.lofiBassFilter.gain.setTargetAtTime(enabled ? 6.5 : 0, this.audioCtx.currentTime, 0.02);
+        this.lofiBassFilter.gain.setTargetAtTime(enabled ? 3.5 : 0, t, 0.02);
       }
       if (this.lofiHighCutFilter) {
-        this.lofiHighCutFilter.frequency.setTargetAtTime(
-          enabled ? 4500 : 20000,
-          this.audioCtx.currentTime,
-          0.02
-        );
+        this.lofiHighCutFilter.frequency.setTargetAtTime(enabled ? 5200 : 20000, t, 0.02);
       }
+      this.syncLofiGroovePlayback();
     }
   }
 

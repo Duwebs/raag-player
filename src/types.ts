@@ -55,6 +55,7 @@ export interface SoundStudioState {
   reverbMix: number; // 0 to 1
   speed: number; // 0.70 to 1.30
   spatialSpeed: number; // seconds per cycle (e.g. 4 to 16, default 8)
+  lofiGrooveVolume?: number; // 0 to 1 (default 0.65)
   ambience: {
     rain: { enabled: boolean; volume: number };
     thunder: { enabled: boolean; volume: number };

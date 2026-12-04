@@ -140,8 +140,8 @@ export const SoundStudioSheet: React.FC<SoundStudioSheetProps> = ({
       reverbMix = 0.25;
       spatialSpeed = 8;
     } else if (preset === 'lofi_bass') {
-      speed = 0.95;
-      reverbMix = 0.35;
+      speed = 0.98;
+      reverbMix = 0.42;
     }
 
     onChangeState({
@@ -150,6 +150,7 @@ export const SoundStudioSheet: React.FC<SoundStudioSheetProps> = ({
       speed,
       reverbMix,
       spatialSpeed,
+      lofiGrooveVolume: state.lofiGrooveVolume ?? 0.65,
     });
   };
 
@@ -172,6 +173,13 @@ export const SoundStudioSheet: React.FC<SoundStudioSheetProps> = ({
     onChangeState({
       ...state,
       spatialSpeed: val,
+    });
+  };
+
+  const handleLofiGrooveVolumeChange = (val: number) => {
+    onChangeState({
+      ...state,
+      lofiGrooveVolume: val,
     });
   };
 
@@ -381,7 +389,7 @@ export const SoundStudioSheet: React.FC<SoundStudioSheetProps> = ({
                   type="range"
                   min="0.70"
                   max="1.30"
-                  step="0.05"
+                  step="0.01"
                   value={state.speed}
                   onChange={(e) => handleSpeedChange(parseFloat(e.target.value))}
                   className="w-full accent-[#8B5CF6] h-1.5 bg-zinc-800 rounded-lg cursor-pointer"
@@ -403,6 +411,27 @@ export const SoundStudioSheet: React.FC<SoundStudioSheetProps> = ({
                   className="w-full accent-[#8B5CF6] h-1.5 bg-zinc-800 rounded-lg cursor-pointer"
                 />
               </div>
+
+              {/* Lo-Fi Groove Volume Slider */}
+              {state.preset === 'lofi_bass' && (
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex justify-between items-center text-xs font-medium">
+                    <span className="text-zinc-300">
+                      Lo-Fi Groove Volume ({Math.round((state.lofiGrooveVolume ?? 0.65) * 100)}%)
+                    </span>
+                    <span className="text-[10px] text-purple-300/80 font-medium">78 BPM • Sub + Pad</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="1"
+                    step="0.05"
+                    value={state.lofiGrooveVolume ?? 0.65}
+                    onChange={(e) => handleLofiGrooveVolumeChange(parseFloat(e.target.value))}
+                    className="w-full accent-[#8B5CF6] h-1.5 bg-zinc-800 rounded-lg cursor-pointer"
+                  />
+                </div>
+              )}
             </div>
           </div>
         )}

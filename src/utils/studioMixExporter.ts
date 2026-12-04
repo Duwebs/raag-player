@@ -3,6 +3,7 @@ import { Directory, Filesystem } from '@capacitor/filesystem';
 import { SoundStudioState, Track } from '../types';
 import { EQUALIZER_FREQUENCIES } from './audioEngine';
 import { dbGetAudioBlob, dbSaveTrack } from './db';
+import { createHallImpulseResponse, getLofiGrooveBuffer } from './lofiGrooveEngine';
 import { extractTrackAudioBuffer } from './ringtoneAudio';
 
 export interface StudioMixModeInfo {
@@ -78,29 +79,6 @@ function sanitizeFileName(name: string): string {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 80) || 'Raag Mix';
-}
-
-/**
- * Generates a stereo hall impulse response for OfflineAudioContext ConvolverNode.
- */
-function createHallImpulseResponse(
-  ctx: BaseAudioContext,
-  durationSec = 2.2,
-  decay = 2.6
-): AudioBuffer {
-  const rate = ctx.sampleRate;
-  const length = Math.floor(rate * durationSec);
-  const impulse = ctx.createBuffer(2, length, rate);
-
-  for (let ch = 0; ch < 2; ch++) {
-    const channelData = impulse.getChannelData(ch);
-    for (let i = 0; i < length; i++) {
-      const n = i / length;
-      const env = Math.pow(1 - n, decay);
-      channelData[i] = (Math.random() * 2 - 1) * env;
-    }
-  }
-  return impulse;
 }
 
 /**
@@ -413,12 +391,14 @@ export async function exportStudioMix(options: {
     lastNode = filter;
   }
 
-  // Dry + Convolver Reverb Mix
+  // Dry + Convolver Reverb Mix (2.8s lush stereo hall)
   const reverbMix =
     studioState.reverbMix > 0.05
       ? studioState.reverbMix
       : studioState.preset === 'slowed_reverb'
       ? 0.65
+      : studioState.preset === 'lofi_bass'
+      ? 0.42
       : studioState.preset === 'spatial_8d'
       ? 0.25
       : 0;
@@ -433,7 +413,7 @@ export async function exportStudioMix(options: {
 
   if (reverbMix > 0.02) {
     const convolver = offlineCtx.createConvolver();
-    convolver.buffer = createHallImpulseResponse(offlineCtx, 2.2, 2.5);
+    convolver.buffer = createHallImpulseResponse(offlineCtx, 2.8, 2.4);
     const wetGain = offlineCtx.createGain();
     wetGain.gain.setValueAtTime(reverbMix * 0.72, 0);
 
@@ -442,17 +422,32 @@ export async function exportStudioMix(options: {
     wetGain.connect(mixSumNode);
   }
 
-  // Lo-Fi Bass filters
+  // Bollywood Lo-Fi Vocal Warmth filters (85Hz highpass, 240Hz +3dB, 160Hz +3.5dB, 5.2kHz Q:0.7 lowpass)
+  const isLofi = studioState.preset === 'lofi_bass';
+
+  const lofiHighPass = offlineCtx.createBiquadFilter();
+  lofiHighPass.type = 'highpass';
+  lofiHighPass.frequency.setValueAtTime(isLofi ? 85 : 20, 0);
+
+  const lofiLowMid = offlineCtx.createBiquadFilter();
+  lofiLowMid.type = 'peaking';
+  lofiLowMid.frequency.setValueAtTime(240, 0);
+  lofiLowMid.Q.setValueAtTime(1.0, 0);
+  lofiLowMid.gain.setValueAtTime(isLofi ? 3.0 : 0, 0);
+
   const lofiBass = offlineCtx.createBiquadFilter();
   lofiBass.type = 'lowshelf';
   lofiBass.frequency.setValueAtTime(160, 0);
-  lofiBass.gain.setValueAtTime(studioState.preset === 'lofi_bass' ? 6.5 : 0, 0);
+  lofiBass.gain.setValueAtTime(isLofi ? 3.5 : 0, 0);
 
   const lofiHighCut = offlineCtx.createBiquadFilter();
   lofiHighCut.type = 'lowpass';
-  lofiHighCut.frequency.setValueAtTime(studioState.preset === 'lofi_bass' ? 4500 : 20000, 0);
+  lofiHighCut.Q.setValueAtTime(0.7, 0);
+  lofiHighCut.frequency.setValueAtTime(isLofi ? 5200 : 20000, 0);
 
-  mixSumNode.connect(lofiBass);
+  mixSumNode.connect(lofiHighPass);
+  lofiHighPass.connect(lofiLowMid);
+  lofiLowMid.connect(lofiBass);
   lofiBass.connect(lofiHighCut);
 
   // Studio Brickwall Limiter (final stage before destination)
@@ -463,6 +458,29 @@ export async function exportStudioMix(options: {
   limiter.attack.setValueAtTime(0.002, 0);
   limiter.release.setValueAtTime(0.15, 0);
   limiter.connect(offlineCtx.destination);
+
+  // Procedural 78 BPM Bollywood Lo-Fi Groove (drums, sub-bass, pad, vinyl dust) routed through -3.5 dB headroom -> limiter
+  const grooveVol = studioState.lofiGrooveVolume ?? 0.65;
+  if (isLofi && grooveVol > 0.01) {
+    const grooveBuffer = await getLofiGrooveBuffer(sampleRate);
+    if (grooveBuffer) {
+      const grooveSrc = offlineCtx.createBufferSource();
+      grooveSrc.buffer = grooveBuffer;
+      grooveSrc.loop = true;
+
+      const grooveHeadroom = offlineCtx.createGain();
+      grooveHeadroom.gain.setValueAtTime(Math.pow(10, -3.5 / 20), 0);
+
+      const grooveGain = offlineCtx.createGain();
+      grooveGain.gain.setValueAtTime(grooveVol * 0.55, 0);
+
+      grooveSrc.connect(grooveGain);
+      grooveGain.connect(grooveHeadroom);
+      grooveHeadroom.connect(limiter);
+      grooveSrc.start(0);
+      grooveSrc.stop(adjustedDuration);
+    }
+  }
 
   // 8D Spatial StereoPanner automation across full track duration
   if (studioState.preset === 'spatial_8d' && typeof offlineCtx.createStereoPanner === 'function') {
