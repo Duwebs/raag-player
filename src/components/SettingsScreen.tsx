@@ -22,6 +22,7 @@ import {
   AlertCircle,
   Bluetooth,
   BatteryLow,
+  Bell,
 } from 'lucide-react';
 import { UserSettings, LanguageCode, Track, ListeningStatsStore } from '../types';
 import { TRANSLATIONS } from '../utils/translations';
@@ -765,8 +766,58 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             />
           </div>
 
-          {/* Hands-Free Voice Mode */}
+          {/* Media Notification Controls */}
           <div className="flex items-center justify-between pt-3 border-t border-[#1E1E22] min-h-[52px] gap-3">
+            <div>
+              <span className="text-sm font-medium text-white flex items-center gap-1.5">
+                <Bell className="w-4 h-4" style={{ color: 'var(--accent-color)' }} />
+                Media Notification Controls
+              </span>
+              <span className="text-xs text-zinc-500 block mt-0.5">
+                Show player controls on lock screen and notification bar
+              </span>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.mediaNotificationEnabled ?? true}
+              onChange={(e) => onUpdateSettings({ mediaNotificationEnabled: e.target.checked })}
+              className="w-5 h-5 cursor-pointer shrink-0"
+              style={{ accentColor: 'var(--accent-color)' }}
+            />
+          </div>
+
+          {/* Microphone & Voice Access */}
+          <div className="flex items-center justify-between pt-3 border-t border-[#1E1E22] min-h-[52px] gap-3">
+            <div>
+              <span className="text-sm font-medium text-white flex items-center gap-1.5">
+                <Mic className="w-4 h-4" style={{ color: 'var(--accent-color)' }} />
+                Microphone &amp; Voice Access
+              </span>
+              <span className="text-xs text-zinc-500 block mt-0.5">
+                Enable microphone for &quot;Hey Raag&quot; voice commands
+              </span>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.microphoneEnabled ?? true}
+              onChange={(e) => {
+                const enabled = e.target.checked;
+                onUpdateSettings({
+                  microphoneEnabled: enabled,
+                  ...(enabled ? {} : { handsFreeVoice: false }),
+                });
+              }}
+              className="w-5 h-5 cursor-pointer shrink-0"
+              style={{ accentColor: 'var(--accent-color)' }}
+            />
+          </div>
+
+          {/* Hands-Free Voice Mode */}
+          <div
+            className={`flex items-center justify-between pt-3 border-t border-[#1E1E22] min-h-[52px] gap-3 ${
+              settings.microphoneEnabled === false ? 'opacity-45 pointer-events-none' : ''
+            }`}
+          >
             <div>
               <span className="text-sm font-medium text-white flex items-center gap-1.5">
                 <Mic className="w-4 h-4" style={{ color: 'var(--accent-color)' }} />
@@ -778,7 +829,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </div>
             <input
               type="checkbox"
-              checked={settings.handsFreeVoice ?? false}
+              disabled={settings.microphoneEnabled === false}
+              checked={(settings.microphoneEnabled ?? true) && (settings.handsFreeVoice ?? false)}
               onChange={(e) => onUpdateSettings({ handsFreeVoice: e.target.checked })}
               className="w-5 h-5 cursor-pointer shrink-0"
               style={{ accentColor: 'var(--accent-color)' }}

@@ -1,17 +1,23 @@
 package com.duwebs.raagplayer;
 
+import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.view.Window;
 import android.webkit.PermissionRequest;
+import androidx.annotation.NonNull;
+import androidx.core.app.ActivityCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 
 public class MainActivity extends BridgeActivity {
+    private static final int AUDIO_PERMISSION_REQUEST_CODE = 9104;
+    private PermissionRequest pendingAudioPermissionRequest = null;
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(AudioScannerPlugin.class);
@@ -38,9 +44,17 @@ public class MainActivity extends BridgeActivity {
                     String[] resources = request.getResources();
                     for (String resource : resources) {
                         if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
-                            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                                     == PackageManager.PERMISSION_GRANTED) {
                                 request.grant(request.getResources());
+                                return;
+                            } else {
+                                pendingAudioPermissionRequest = request;
+                                ActivityCompat.requestPermissions(
+                                    MainActivity.this,
+                                    new String[]{Manifest.permission.RECORD_AUDIO},
+                                    AUDIO_PERMISSION_REQUEST_CODE
+                                );
                                 return;
                             }
                         }
@@ -51,6 +65,19 @@ public class MainActivity extends BridgeActivity {
         }
 
         handleWidgetLaunchIntent(getIntent());
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == AUDIO_PERMISSION_REQUEST_CODE && pendingAudioPermissionRequest != null) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                pendingAudioPermissionRequest.grant(pendingAudioPermissionRequest.getResources());
+            } else {
+                pendingAudioPermissionRequest.deny();
+            }
+            pendingAudioPermissionRequest = null;
+        }
     }
 
     @Override

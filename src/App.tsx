@@ -33,9 +33,11 @@ import {
   subscribeNativeAudioRouteChanges,
   subscribeNativeMediaActions,
   syncNativeAudioBehaviorPrefs,
+  setNativeNotificationEnabled,
   updateNativeMediaMetadata,
   updateNativePlaybackState,
 } from './utils/nativeMediaControls';
+import { voiceEngine } from './utils/voiceCommands';
 import { TRANSLATIONS } from './utils/translations';
 import {
   dbGetAllTracks,
@@ -127,6 +129,8 @@ const DEFAULT_SETTINGS: UserSettings = {
   hiddenTrackIds: [],
   recentlyDeleted: [],
   handsFreeVoice: false,
+  mediaNotificationEnabled: true,
+  microphoneEnabled: true,
   soundStudio: {
     preset: 'normal',
     reverbMix: 0,
@@ -371,10 +375,13 @@ export const App: React.FC = () => {
             autoResumeOnConnect: savedSettings.autoResumeOnConnect ?? false,
             bluetoothEqPreset: savedSettings.bluetoothEqPreset || 'keep',
             handsFreeVoice: savedSettings.handsFreeVoice ?? false,
+            mediaNotificationEnabled: savedSettings.mediaNotificationEnabled ?? true,
+            microphoneEnabled: savedSettings.microphoneEnabled ?? true,
             soundStudio: savedSettings.soundStudio || prev.soundStudio,
             playtimeSeconds: Math.max(savedSettings.playtimeSeconds ?? 0, syncedStats.totalSeconds),
           }));
 
+          setNativeNotificationEnabled(savedSettings.mediaNotificationEnabled ?? true);
           audioEngine.setEqualizerGains(normalizedEqGains, migratedEqEnabled);
           audioEngine.setVisualizerEnabled(savedVisEnabled);
           if (savedSettings.soundStudio) {
@@ -1528,6 +1535,27 @@ export const App: React.FC = () => {
         audioEngine.setVisualizerEnabled(updated.visualizerEnabled);
       }
 
+      if (newPartial.mediaNotificationEnabled !== undefined) {
+        const notifOn = updated.mediaNotificationEnabled ?? true;
+        setNativeNotificationEnabled(notifOn);
+        if (notifOn && currentTrack) {
+          void updateNativeMediaMetadata(currentTrack, duration);
+          void updateNativePlaybackState(
+            isPlaying,
+            currentTime,
+            duration,
+            playbackSpeedRef.current
+          );
+        }
+      }
+
+      if (newPartial.microphoneEnabled !== undefined) {
+        if (!updated.microphoneEnabled) {
+          setVoiceEnabled(false);
+          voiceEngine.stop();
+        }
+      }
+
       if (newPartial.soundStudio !== undefined) {
         const ss = newPartial.soundStudio;
         if (ss.speed !== undefined || ss.preset !== undefined) {
@@ -1839,7 +1867,13 @@ export const App: React.FC = () => {
           canInstall={!!deferredInstallPrompt}
           onInstallApp={handleInstallApp}
           voiceEnabled={voiceEnabled}
-          onToggleVoice={() => setVoiceEnabled((v) => !v)}
+          onToggleVoice={() => {
+            if (settings.microphoneEnabled === false) {
+              showAppToast('Microphone is turned off in Settings', 'info');
+              return;
+            }
+            setVoiceEnabled((v) => !v);
+          }}
         />
 
         {/* Filter Pills */}
@@ -2095,7 +2129,13 @@ export const App: React.FC = () => {
         dynamicGradient={dynamicGradient}
         lowPowerMode={isOledSaverActive}
         voiceEnabled={voiceEnabled}
-        onToggleVoice={() => setVoiceEnabled((v) => !v)}
+        onToggleVoice={() => {
+          if (settings.microphoneEnabled === false) {
+            showAppToast('Microphone is turned off in Settings', 'info');
+            return;
+          }
+          setVoiceEnabled((v) => !v);
+        }}
         soundStudioState={
           settings.soundStudio || {
             preset: 'normal',

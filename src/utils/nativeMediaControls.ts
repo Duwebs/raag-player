@@ -79,8 +79,17 @@ export async function consumePendingWidgetLaunch(): Promise<WidgetLaunchPayload>
   }
 }
 
+let nativeNotificationEnabled = true;
+
+export function setNativeNotificationEnabled(enabled: boolean): void {
+  nativeNotificationEnabled = enabled;
+  if (!enabled) {
+    void stopNativeMediaService();
+  }
+}
+
 export async function updateNativeMediaMetadata(track: Track, resolvedDuration?: number): Promise<void> {
-  if (!isMediaPluginReady()) return;
+  if (!isMediaPluginReady() || !nativeNotificationEnabled) return;
 
   try {
     const dur = resolvedDuration && isFinite(resolvedDuration) && resolvedDuration > 0
@@ -112,7 +121,7 @@ export async function updateNativePlaybackState(
   duration: number,
   playbackRate = 1
 ): Promise<void> {
-  if (!isMediaPluginReady()) return;
+  if (!isMediaPluginReady() || !nativeNotificationEnabled) return;
 
   try {
     await MediaControls.updatePlaybackState({

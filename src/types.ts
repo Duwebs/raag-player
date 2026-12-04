@@ -94,6 +94,8 @@ export interface UserSettings {
   hiddenTrackIds: string[];
   recentlyDeleted: { track: Track; deletedAt: number }[];
   handsFreeVoice?: boolean;
+  mediaNotificationEnabled?: boolean;
+  microphoneEnabled?: boolean;
   soundStudio?: SoundStudioState;
 }
 

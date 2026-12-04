@@ -459,21 +459,31 @@ export class VoiceCommandEngine {
     return Capacitor.isNativePlatform();
   }
 
-  static isSupported(): boolean {
-    if (Capacitor.isNativePlatform()) {
-      return true;
-    }
+  private static hasNativeSpeechPlugin(): boolean {
+    return Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('SpeechRecognition');
+  }
+
+  private static isWebSpeechSupported(): boolean {
     return typeof window !== 'undefined' && !!(
       (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition ||
       (window as unknown as { webkitSpeechRecognition?: unknown }).webkitSpeechRecognition
     );
   }
 
+  static isSupported(): boolean {
+    if (VoiceCommandEngine.hasNativeSpeechPlugin()) {
+      return true;
+    }
+    return VoiceCommandEngine.isWebSpeechSupported();
+  }
+
   async requestPermission(): Promise<'granted' | 'denied' | 'unsupported'> {
-    if (Capacitor.isNativePlatform()) {
+    if (VoiceCommandEngine.hasNativeSpeechPlugin()) {
       try {
         const { available } = await NativeSpeechRecognition.available();
-        if (!available) return 'unsupported';
+        if (!available) {
+          return VoiceCommandEngine.isWebSpeechSupported() ? 'granted' : 'unsupported';
+        }
 
         let perm = await NativeSpeechRecognition.checkPermissions();
         if (perm.speechRecognition !== 'granted') {
@@ -481,10 +491,11 @@ export class VoiceCommandEngine {
         }
         return perm.speechRecognition === 'granted' ? 'granted' : 'denied';
       } catch {
-        return 'denied';
+        // Fallback if native plugin fails or isn't implemented in older APK
+        return VoiceCommandEngine.isWebSpeechSupported() ? 'granted' : 'denied';
       }
     }
-    return VoiceCommandEngine.isSupported() ? 'granted' : 'unsupported';
+    return VoiceCommandEngine.isWebSpeechSupported() ? 'granted' : 'unsupported';
   }
 
   setup(
@@ -654,7 +665,7 @@ export class VoiceCommandEngine {
 
   pauseListeningForSpeech(): void {
     this.isTemporarilyPaused = true;
-    if (Capacitor.isNativePlatform()) {
+    if (VoiceCommandEngine.hasNativeSpeechPlugin()) {
       NativeSpeechRecognition.stop().catch(() => {});
       return;
     }
@@ -670,7 +681,7 @@ export class VoiceCommandEngine {
   resumeListeningAfterSpeech(): void {
     this.isTemporarilyPaused = false;
     if (this.isRunning) {
-      if (Capacitor.isNativePlatform()) {
+      if (VoiceCommandEngine.hasNativeSpeechPlugin()) {
         void this.beginNativeUtterance();
       } else {
         this.restart();
@@ -679,7 +690,7 @@ export class VoiceCommandEngine {
   }
 
   start(): void {
-    if (Capacitor.isNativePlatform()) {
+    if (VoiceCommandEngine.hasNativeSpeechPlugin()) {
       void this.startNative();
       return;
     }
@@ -828,7 +839,7 @@ export class VoiceCommandEngine {
     this.isTemporarilyPaused = false;
     this.latestNativeTranscript = '';
 
-    if (Capacitor.isNativePlatform()) {
+    if (VoiceCommandEngine.hasNativeSpeechPlugin()) {
       NativeSpeechRecognition.stop().catch(() => {});
       void this.clearNativeListeners();
       this.onStateChange('idle');
