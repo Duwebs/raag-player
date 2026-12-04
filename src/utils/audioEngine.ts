@@ -1,5 +1,5 @@
 import { EqualizerPreset, Track } from '../types';
-import { createHallImpulseResponse, getLofiGrooveBuffer } from './lofiGrooveEngine';
+import { getLofiGrooveBuffer } from './lofiGrooveEngine';
 
 export const EQUALIZER_FREQUENCIES = [31, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 export const EQUALIZER_BAND_LABELS = ['31', '63', '125', '250', '500', '1K', '2K', '4K', '8K', '16K'];
@@ -61,7 +61,9 @@ class AudioEngine {
   private limiterNode: DynamicsCompressorNode | null = null;
   private dryGainNode: GainNode | null = null;
   private wetGainNode: GainNode | null = null;
-  private convolverNode: ConvolverNode | null = null;
+  private delayNode: DelayNode | null = null;
+  private feedbackGainNode: GainNode | null = null;
+  private reverbFilterNode: BiquadFilterNode | null = null;
   private preloadAudio: HTMLAudioElement | null = null;
   private isGraphConnected = false;
   private currentGains: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -185,18 +187,29 @@ class AudioEngine {
       lastNode.connect(this.dryGainNode);
       this.dryGainNode.connect(this.gainNode);
 
-      // Lush 2.8s Stereo Hall ConvolverNode Reverb
-      this.convolverNode = this.audioCtx.createConvolver();
-      this.convolverNode.buffer = createHallImpulseResponse(this.audioCtx, 2.8, 2.4);
+      // Lightweight Lush Stereo Hall Feedback Delay Reverb (zero CPU stuttering on mobile WebView)
+      this.delayNode = this.audioCtx.createDelay(1.0);
+      this.delayNode.delayTime.value = 0.16;
+
+      this.reverbFilterNode = this.audioCtx.createBiquadFilter();
+      this.reverbFilterNode.type = 'lowpass';
+      this.reverbFilterNode.frequency.value = 2800;
+
+      this.feedbackGainNode = this.audioCtx.createGain();
+      this.feedbackGainNode.gain.value = 0.34;
 
       this.wetGainNode = this.audioCtx.createGain();
       this.wetGainNode.gain.setValueAtTime(
-        this.isReverbActive ? this.reverbMix * 0.72 : 0.0,
+        this.isReverbActive ? this.reverbMix * 0.55 : 0.0,
         this.audioCtx.currentTime
       );
 
-      lastNode.connect(this.convolverNode);
-      this.convolverNode.connect(this.wetGainNode);
+      lastNode.connect(this.delayNode);
+      this.delayNode.connect(this.reverbFilterNode);
+      this.reverbFilterNode.connect(this.feedbackGainNode);
+      this.feedbackGainNode.connect(this.delayNode);
+
+      this.reverbFilterNode.connect(this.wetGainNode);
       this.wetGainNode.connect(this.gainNode);
 
       // Real-time AnalyserNode for Music Visualizers
@@ -386,7 +399,7 @@ class AudioEngine {
     }
 
     if (this.isGraphConnected && this.wetGainNode && this.audioCtx) {
-      const targetWet = enabled ? this.reverbMix * 0.72 : 0.0;
+      const targetWet = enabled ? this.reverbMix * 0.55 : 0.0;
       this.wetGainNode.gain.setTargetAtTime(targetWet, this.audioCtx.currentTime, 0.015);
     }
   }
@@ -459,22 +472,18 @@ class AudioEngine {
 
     if (shouldPlay && !this.lofiGrooveSource) {
       const sr = this.audioCtx.sampleRate || 44100;
-      void getLofiGrooveBuffer(sr).then((buf) => {
-        if (!buf || !this.audioCtx || !this.lofiGrooveGainNode || this.lofiGrooveSource) return;
-        if (!this.lofiBassActive || this.audio.paused) return;
-
-        const src = this.audioCtx.createBufferSource();
-        src.buffer = buf;
-        src.loop = true;
-        src.connect(this.lofiGrooveGainNode);
-        src.start(0);
-        this.lofiGrooveSource = src;
-        this.lofiGrooveGainNode.gain.setTargetAtTime(
-          this.lofiGrooveVolume * 0.55,
-          this.audioCtx.currentTime,
-          0.08
-        );
-      });
+      const buf = getLofiGrooveBuffer(this.audioCtx, sr);
+      const src = this.audioCtx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.connect(this.lofiGrooveGainNode);
+      src.start(0);
+      this.lofiGrooveSource = src;
+      this.lofiGrooveGainNode.gain.setTargetAtTime(
+        this.lofiGrooveVolume * 0.55,
+        this.audioCtx.currentTime,
+        0.08
+      );
       return;
     }
 

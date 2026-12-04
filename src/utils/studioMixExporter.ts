@@ -3,7 +3,7 @@ import { Directory, Filesystem } from '@capacitor/filesystem';
 import { SoundStudioState, Track } from '../types';
 import { EQUALIZER_FREQUENCIES } from './audioEngine';
 import { dbGetAudioBlob, dbSaveTrack } from './db';
-import { createHallImpulseResponse, getLofiGrooveBuffer } from './lofiGrooveEngine';
+import { getLofiGrooveBuffer } from './lofiGrooveEngine';
 import { extractTrackAudioBuffer } from './ringtoneAudio';
 
 export interface StudioMixModeInfo {
@@ -357,7 +357,7 @@ export async function exportStudioMix(options: {
 
   onProgress?.(22);
 
-  const sampleRate = 44100;
+  const sampleRate = 32000;
   const playbackRate = Math.max(0.5, Math.min(1.5, studioState.speed || 1.0));
   const adjustedDuration = Math.max(1, audioBuffer.duration / playbackRate);
   const totalFrames = Math.ceil(adjustedDuration * sampleRate);
@@ -412,13 +412,25 @@ export async function exportStudioMix(options: {
   dryGain.connect(mixSumNode);
 
   if (reverbMix > 0.02) {
-    const convolver = offlineCtx.createConvolver();
-    convolver.buffer = createHallImpulseResponse(offlineCtx, 2.8, 2.4);
-    const wetGain = offlineCtx.createGain();
-    wetGain.gain.setValueAtTime(reverbMix * 0.72, 0);
+    const delayNode = offlineCtx.createDelay(1.0);
+    delayNode.delayTime.setValueAtTime(0.16, 0);
 
-    lastNode.connect(convolver);
-    convolver.connect(wetGain);
+    const reverbLp = offlineCtx.createBiquadFilter();
+    reverbLp.type = 'lowpass';
+    reverbLp.frequency.setValueAtTime(2800, 0);
+
+    const feedbackGain = offlineCtx.createGain();
+    feedbackGain.gain.setValueAtTime(0.34, 0);
+
+    const wetGain = offlineCtx.createGain();
+    wetGain.gain.setValueAtTime(reverbMix * 0.55, 0);
+
+    lastNode.connect(delayNode);
+    delayNode.connect(reverbLp);
+    reverbLp.connect(feedbackGain);
+    feedbackGain.connect(delayNode);
+
+    reverbLp.connect(wetGain);
     wetGain.connect(mixSumNode);
   }
 
@@ -462,24 +474,22 @@ export async function exportStudioMix(options: {
   // Procedural 78 BPM Bollywood Lo-Fi Groove (drums, sub-bass, pad, vinyl dust) routed through -3.5 dB headroom -> limiter
   const grooveVol = studioState.lofiGrooveVolume ?? 0.65;
   if (isLofi && grooveVol > 0.01) {
-    const grooveBuffer = await getLofiGrooveBuffer(sampleRate);
-    if (grooveBuffer) {
-      const grooveSrc = offlineCtx.createBufferSource();
-      grooveSrc.buffer = grooveBuffer;
-      grooveSrc.loop = true;
+    const grooveBuffer = getLofiGrooveBuffer(offlineCtx, sampleRate);
+    const grooveSrc = offlineCtx.createBufferSource();
+    grooveSrc.buffer = grooveBuffer;
+    grooveSrc.loop = true;
 
-      const grooveHeadroom = offlineCtx.createGain();
-      grooveHeadroom.gain.setValueAtTime(Math.pow(10, -3.5 / 20), 0);
+    const grooveHeadroom = offlineCtx.createGain();
+    grooveHeadroom.gain.setValueAtTime(Math.pow(10, -3.5 / 20), 0);
 
-      const grooveGain = offlineCtx.createGain();
-      grooveGain.gain.setValueAtTime(grooveVol * 0.55, 0);
+    const grooveGain = offlineCtx.createGain();
+    grooveGain.gain.setValueAtTime(grooveVol * 0.55, 0);
 
-      grooveSrc.connect(grooveGain);
-      grooveGain.connect(grooveHeadroom);
-      grooveHeadroom.connect(limiter);
-      grooveSrc.start(0);
-      grooveSrc.stop(adjustedDuration);
-    }
+    grooveSrc.connect(grooveGain);
+    grooveGain.connect(grooveHeadroom);
+    grooveHeadroom.connect(limiter);
+    grooveSrc.start(0);
+    grooveSrc.stop(adjustedDuration);
   }
 
   // 8D Spatial StereoPanner automation across full track duration
@@ -514,14 +524,21 @@ export async function exportStudioMix(options: {
 
   let renderedBuffer: AudioBuffer;
   try {
-    renderedBuffer = await offlineCtx.startRendering();
+    renderedBuffer = await Promise.race([
+      offlineCtx.startRendering(),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('Offline rendering timed out. Try a shorter track or restart the app.')), 45000)
+      ),
+    ]);
   } finally {
     clearInterval(progressTimer);
   }
 
   onProgress?.(88);
+  await new Promise((r) => setTimeout(r, 20));
   const wavBlob = encodeStereoAudioBufferToWav(renderedBuffer);
   onProgress?.(94);
+  await new Promise((r) => setTimeout(r, 20));
 
   const modeInfo = getStudioMixModeInfo(studioState, eqEnabled, eqGains);
   const cleanTitle = sanitizeFileName(track.title);
@@ -531,26 +548,38 @@ export async function exportStudioMix(options: {
   let fileUri: string | undefined;
 
   if (Capacitor.isNativePlatform()) {
-    const base64Data = await blobToBase64(wavBlob);
+    const writeChunked = async (path: string, directory: Directory): Promise<string> => {
+      const base64Data = await blobToBase64(wavBlob);
+      const CHUNK_SIZE = 1024 * 1024; // 1MB base64 chunks (divisible by 4)
+      let resUri = '';
+      for (let offset = 0; offset < base64Data.length; offset += CHUNK_SIZE) {
+        const chunk = base64Data.slice(offset, offset + CHUNK_SIZE);
+        if (offset === 0) {
+          const res = await Filesystem.writeFile({
+            path,
+            data: chunk,
+            directory,
+            recursive: true,
+          });
+          resUri = res.uri;
+        } else {
+          await Filesystem.appendFile({
+            path,
+            data: chunk,
+            directory,
+          });
+        }
+      }
+      return resUri;
+    };
+
     const relativeMusicPath = `Music/Raag Player/${filename}`;
     try {
-      const res = await Filesystem.writeFile({
-        path: relativeMusicPath,
-        data: base64Data,
-        directory: Directory.ExternalStorage,
-        recursive: true,
-      });
-      fileUri = res.uri;
+      fileUri = await writeChunked(relativeMusicPath, Directory.ExternalStorage);
       savedLocationLabel = 'Music/Raag Player';
     } catch {
       const docsPath = `Raag Player/${filename}`;
-      const res = await Filesystem.writeFile({
-        path: docsPath,
-        data: base64Data,
-        directory: Directory.Documents,
-        recursive: true,
-      });
-      fileUri = res.uri;
+      fileUri = await writeChunked(docsPath, Directory.Documents);
       savedLocationLabel = 'Documents/Raag Player';
     }
   } else {
