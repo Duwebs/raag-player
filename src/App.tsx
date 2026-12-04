@@ -2149,6 +2149,9 @@ export const App: React.FC = () => {
         onChangeSoundStudioState={(newState) => {
           updateSettings({ soundStudio: newState });
         }}
+        onExportedTrack={(exportedTrack) => {
+          setTracks((prev) => [exportedTrack, ...prev]);
+        }}
       />
 
       {/* Aurora Particle-Mesh Voice UI Overlay */}

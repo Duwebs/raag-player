@@ -99,6 +99,7 @@ interface NowPlayingSheetProps {
   // Sound Studio
   soundStudioState: SoundStudioState;
   onChangeSoundStudioState: (newState: SoundStudioState) => void;
+  onExportedTrack?: (track: Track) => void;
 }
 
 const SHEET_EASING = 'cubic-bezier(0.32, 0.72, 0, 1)';
@@ -167,6 +168,7 @@ export const NowPlayingSheet: React.FC<NowPlayingSheetProps> = ({
   onToggleVoice = () => {},
   soundStudioState,
   onChangeSoundStudioState,
+  onExportedTrack,
 }) => {
   const { shouldRender, isEntered } = useAnimatedPresence(isOpen, SHEET_DURATION_MS);
   const isLandscape = useIsLandscape();
@@ -1062,6 +1064,10 @@ export const NowPlayingSheet: React.FC<NowPlayingSheetProps> = ({
         onChangeState={onChangeSoundStudioState}
         onOpenEqualizer={() => setShowEq(true)}
         palette={palette}
+        currentTrack={currentTrack}
+        equalizerEnabled={equalizerEnabled}
+        equalizerGains={equalizerGains}
+        onExportedTrack={onExportedTrack}
       />
 
       <EqualizerDrawer

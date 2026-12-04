@@ -8,12 +8,14 @@
  * - Lark-style buttery smooth slide-up + fade sheet transitions
  */
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Activity,
   CloudRain,
   Flame,
   Disc3,
+  Download,
+  Share2,
   Sliders,
   Sparkles,
   Volume2,
@@ -22,9 +24,14 @@ import {
   Zap,
   Check,
 } from 'lucide-react';
-import { SoundStudioState } from '../types';
+import { SoundStudioState, Track } from '../types';
 import { AnimatedBottomSheet } from './MotionPrimitives';
 import { ExtractedPalette } from '../utils/colorExtractor';
+import {
+  ExportStudioMixResult,
+  exportStudioMix,
+  getStudioMixModeInfo,
+} from '../utils/studioMixExporter';
 
 interface SoundStudioSheetProps {
   isOpen: boolean;
@@ -33,6 +40,10 @@ interface SoundStudioSheetProps {
   onChangeState: (newState: SoundStudioState) => void;
   onOpenEqualizer?: () => void;
   palette?: ExtractedPalette;
+  currentTrack?: Track | null;
+  equalizerEnabled?: boolean;
+  equalizerGains?: number[];
+  onExportedTrack?: (track: Track) => void;
 }
 
 export const SoundStudioSheet: React.FC<SoundStudioSheetProps> = ({
@@ -42,8 +53,75 @@ export const SoundStudioSheet: React.FC<SoundStudioSheetProps> = ({
   onChangeState,
   onOpenEqualizer,
   palette,
+  currentTrack,
+  equalizerEnabled = false,
+  equalizerGains = [],
+  onExportedTrack,
 }) => {
   const [activeTab, setActiveTab] = useState<'soundfx' | 'ambience'>('soundfx');
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportProgress, setExportProgress] = useState(0);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [savedToast, setSavedToast] = useState<ExportStudioMixResult | null>(null);
+
+  const modeInfo = useMemo(
+    () => getStudioMixModeInfo(state, equalizerEnabled, equalizerGains),
+    [state, equalizerEnabled, equalizerGains]
+  );
+
+  const handleExportMix = async () => {
+    if (!currentTrack || !modeInfo.isExportable || isExporting) return;
+    setIsExporting(true);
+    setExportProgress(5);
+    setExportError(null);
+    setSavedToast(null);
+
+    try {
+      const result = await exportStudioMix({
+        track: currentTrack,
+        studioState: state,
+        eqEnabled: equalizerEnabled,
+        eqGains: equalizerGains,
+        onProgress: (pct) => setExportProgress(pct),
+      });
+      onExportedTrack?.(result.track);
+      setSavedToast(result);
+      window.setTimeout(() => {
+        setSavedToast((prev) => (prev?.track.id === result.track.id ? null : prev));
+      }, 6500);
+    } catch (err) {
+      setExportError(
+        err instanceof Error ? err.message : 'Failed to render offline studio mix.'
+      );
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleShareExported = async () => {
+    if (!savedToast) return;
+    try {
+      const file = new File([savedToast.blob], savedToast.filename, {
+        type: 'audio/wav',
+      });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          title: savedToast.track.title,
+          text: `Check out my ${modeInfo.modeTag} mix created with Raag Player!`,
+          files: [file],
+        });
+        return;
+      }
+      if (navigator.share) {
+        await navigator.share({
+          title: savedToast.track.title,
+          text: `${savedToast.filename} saved to ${savedToast.savedLocationLabel}`,
+        });
+      }
+    } catch {
+      // user cancelled or share unavailable
+    }
+  };
 
   // Handle Preset change
   const handleSelectPreset = (preset: SoundStudioState['preset']) => {
@@ -535,6 +613,74 @@ export const SoundStudioSheet: React.FC<SoundStudioSheetProps> = ({
                 />
               </button>
             </div>
+          </div>
+        )}
+
+        {/* Download / Export Current FX Mix Action */}
+        <div className="mt-5 pt-4 border-t border-white/10 flex flex-col gap-2">
+          <button
+            type="button"
+            onClick={() => void handleExportMix()}
+            disabled={!currentTrack || !modeInfo.isExportable || isExporting}
+            className={`relative w-full overflow-hidden rounded-2xl py-3.5 px-4 font-semibold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.98] ${
+              !currentTrack || !modeInfo.isExportable
+                ? 'bg-[#14141B] text-zinc-500 border border-white/5 cursor-not-allowed'
+                : 'text-white shadow-[0_6px_24px_rgba(109,40,217,0.4)] border border-[#8B5CF6]/40'
+            }`}
+            style={{
+              backgroundColor:
+                !currentTrack || !modeInfo.isExportable
+                  ? undefined
+                  : isExporting
+                  ? '#1A122B'
+                  : '#6D28D9',
+            }}
+          >
+            {isExporting && (
+              <div
+                className="absolute inset-y-0 left-0 bg-[#6D28D9] transition-all duration-200"
+                style={{ width: `${Math.max(5, Math.min(100, exportProgress))}%` }}
+              />
+            )}
+            <span className="relative z-10 flex items-center gap-2">
+              <Download className={`w-4 h-4 ${isExporting ? 'animate-bounce' : ''}`} />
+              <span>
+                {isExporting
+                  ? `Rendering Studio Mix... ${exportProgress}%`
+                  : modeInfo.buttonLabel}
+              </span>
+            </span>
+          </button>
+
+          {!modeInfo.isExportable && (
+            <p className="text-[11px] text-center text-zinc-500">
+              Select an FX or Ambience mode to export
+            </p>
+          )}
+          {exportError && (
+            <p className="text-[11px] text-center text-rose-400">{exportError}</p>
+          )}
+        </div>
+
+        {/* Saved Toast with Quick Share Button */}
+        {savedToast && (
+          <div className="mt-3 p-3 rounded-2xl bg-[#14141B] border border-emerald-500/35 flex items-center justify-between gap-2.5 shadow-lg">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
+                <Check className="w-3.5 h-3.5" />
+              </div>
+              <span className="text-xs font-medium text-emerald-300 truncate">
+                ✓ Saved to {savedToast.savedLocationLabel}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleShareExported()}
+              className="px-3 py-1.5 rounded-full bg-[#6D28D9] hover:bg-[#7C3AED] text-white text-xs font-semibold flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span>Share</span>
+            </button>
           </div>
         )}
       </div>
