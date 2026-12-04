@@ -1,7 +1,7 @@
 {
-  "version": "1.0.36",
+  "version": "1.0.37",
   "bundleUrl": "https://raw.githubusercontent.com/Duwebs/raag-player/main/ota/bundle.zip",
-  "checksum": "85bb8e20d7936a605aff35350b1efb582b27304b44bca445ec2f3ac4e6f7cef1",
-  "notes": "Live OTA Update",
-  "buildTime": "2026-11-30T11:15:16.493Z"
+  "checksum": "046d1fe30d174779ff54d91bc09d69dacca93a1ad66fc42c605d3568601dfb10",
+  "notes": "Live OTA update via GitHub Raw",
+  "buildTime": "2026-12-04T07:03:25.666Z"
 }

@@ -8,8 +8,8 @@
  * - Centered Typography: "• HEY RAAG • LISTENING..." & bold white transcript e.g. "“Play O Sanam...”"
  * - Full-bleed edge-to-edge Aurora Waveform Canvas (zero boxy borders or rectangular backgrounds)
  * - 32 dense, luminous sine-ribbon curves with hundreds of micro-particles (`globalCompositeOperation = 'lighter'`)
- * - Live mic RMS reactive undulation + far-field 2.2x gain capture
- * - Conversational prompt & Smart auto-music ducking (15% volume during listening)
+ * - Speech-state reactive aurora energy (idle listening wave -> active high-amplitude speaking wave, zero mic-stream locking)
+ * - Native Android SpeechRecognition + Web Speech fallback & Smart auto-music ducking (15% volume during listening)
  */
 
 import React, {
@@ -24,7 +24,6 @@ import {
   VoiceCommand,
   VoiceCommandEngine,
   VoiceState,
-  speakPrompt,
   voiceEngine,
 } from '../utils/voiceCommands';
 
@@ -237,109 +236,62 @@ const FullBleedAurora: React.FC<FullBleedAuroraProps> = ({ amplitude, isActive }
   );
 };
 
-// ─── High-Sensitivity Mic Capture Hook (2.2x Far-Field Pickup) ────────────────
+// ─── Speech-State Aurora Energy Hook (Zero Hardware Mic Locking) ──────────────
 
-function useHighSensitivityMic(isActive: boolean): number {
+function useSpeechStateEnergy(
+  isActive: boolean,
+  voiceState: VoiceState,
+  transcript: string
+): number {
   const [amplitude, setAmplitude] = useState(0);
-  const streamRef = useRef<MediaStream | null>(null);
-  const ctxRef = useRef<AudioContext | null>(null);
+  const boostUntilRef = useRef<number>(0);
   const rafRef = useRef<number>(0);
+
+  // Surge wave energy whenever live interim/final speech transcript updates
+  useEffect(() => {
+    if (isActive && transcript.trim().length > 0) {
+      boostUntilRef.current = performance.now() + 700;
+    }
+  }, [isActive, transcript]);
 
   useEffect(() => {
     if (!isActive) {
       cancelAnimationFrame(rafRef.current);
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
-        streamRef.current = null;
-      }
-      if (ctxRef.current && ctxRef.current.state !== 'closed') {
-        ctxRef.current.close().catch(() => {});
-        ctxRef.current = null;
-      }
       setAmplitude(0);
       return;
     }
 
     let isSubscribed = true;
+    let phase = 0;
 
-    navigator.mediaDevices
-      ?.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-        video: false,
-      })
-      .then((stream) => {
-        if (!isSubscribed) {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
-        }
-        streamRef.current = stream;
+    const tick = () => {
+      if (!isSubscribed) return;
+      const now = performance.now();
+      const hasRecentSpeech = now < boostUntilRef.current;
 
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        const ctx = new AudioCtx();
-        ctxRef.current = ctx;
+      let target = 0.22;
+      if (voiceState === 'error' || voiceState === 'idle') {
+        target = 0.08;
+      } else if (hasRecentSpeech || voiceState === 'speaking' || voiceState === 'processing') {
+        phase += 0.16;
+        target = 0.62 + Math.sin(phase) * 0.22 + Math.cos(phase * 1.7) * 0.1;
+      } else {
+        // Gentle breathing idle listening wave
+        phase += 0.045;
+        target = 0.2 + (Math.sin(phase) + 1) * 0.08;
+      }
 
-        const source = ctx.createMediaStreamSource(stream);
+      setAmplitude((prev) => prev + (Math.min(Math.max(target, 0.05), 1) - prev) * 0.18);
+      rafRef.current = requestAnimationFrame(tick);
+    };
 
-        // 2.2x High-Sensitivity Far-Field Pre-Gain
-        const gainNode = ctx.createGain();
-        gainNode.gain.setValueAtTime(2.2, ctx.currentTime);
-
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 128;
-        analyser.smoothingTimeConstant = 0.82;
-
-        source.connect(gainNode);
-        gainNode.connect(analyser);
-
-        const buffer = new Uint8Array(analyser.frequencyBinCount);
-
-        const tick = () => {
-          if (!isSubscribed) return;
-          analyser.getByteTimeDomainData(buffer);
-          let sumSquares = 0;
-          for (let i = 0; i < buffer.length; i++) {
-            const norm = (buffer[i] - 128) / 128;
-            sumSquares += norm * norm;
-          }
-          const rms = Math.sqrt(sumSquares / buffer.length);
-          // Scale to normalized 0..1
-          setAmplitude(Math.min(rms * 4.8, 1));
-          rafRef.current = requestAnimationFrame(tick);
-        };
-        rafRef.current = requestAnimationFrame(tick);
-      })
-      .catch(() => {
-        // Fallback gentle wave undulation when hardware capture is unavailable
-        let phase = 0;
-        const sim = () => {
-          if (!isSubscribed) return;
-          phase += 0.04;
-          const fakeAmp = (Math.sin(phase) + 1) * 0.16;
-          setAmplitude(fakeAmp);
-          rafRef.current = requestAnimationFrame(sim);
-        };
-        rafRef.current = requestAnimationFrame(sim);
-      });
+    rafRef.current = requestAnimationFrame(tick);
 
     return () => {
       isSubscribed = false;
       cancelAnimationFrame(rafRef.current);
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
-        streamRef.current = null;
-      }
-      if (ctxRef.current && ctxRef.current.state !== 'closed') {
-        ctxRef.current.close().catch(() => {});
-        ctxRef.current = null;
-      }
     };
-  }, [isActive]);
+  }, [isActive, voiceState]);
 
   return amplitude;
 }
@@ -364,17 +316,16 @@ export const VoiceListeningSheet: React.FC<VoiceListeningSheetProps> = ({
 }) => {
   const [transcript, setTranscript] = useState('');
   const [voiceState, setVoiceState] = useState<VoiceState>('idle');
+  const [micStatus, setMicStatus] = useState<'checking' | 'ready' | 'permission_needed'>('checking');
   const [commandFeedback, setCommandFeedback] = useState('');
   const [isEntered, setIsEntered] = useState(false);
-  const amplitude = useHighSensitivityMic(isOpen);
+  const amplitude = useSpeechStateEnergy(isOpen, voiceState, transcript);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hasSpokenPromptRef = useRef(false);
 
   // Animate sheet entry
   useEffect(() => {
     if (isOpen) {
       requestAnimationFrame(() => setIsEntered(true));
-      hasSpokenPromptRef.current = false;
     } else {
       setIsEntered(false);
     }
@@ -393,6 +344,32 @@ export const VoiceListeningSheet: React.FC<VoiceListeningSheetProps> = ({
     [onClose]
   );
 
+  const startVoiceCapture = useCallback(async () => {
+    setMicStatus('checking');
+
+    if (!VoiceCommandEngine.isSupported()) {
+      onShowToast('Voice recognition is not supported on this device', 'error');
+      onClose();
+      return;
+    }
+
+    const perm = await voiceEngine.requestPermission();
+    if (perm === 'unsupported') {
+      onShowToast('Speech recognition is not available on this device', 'error');
+      onClose();
+      return;
+    }
+    if (perm === 'denied') {
+      setMicStatus('permission_needed');
+      setVoiceState('error');
+      onShowToast('Microphone permission needed for Hey Raag', 'error');
+      return;
+    }
+
+    setMicStatus('ready');
+    voiceEngine.start();
+  }, [onClose, onShowToast]);
+
   // Setup Voice Engine & Wake-Word
   useEffect(() => {
     if (!isOpen) {
@@ -401,17 +378,21 @@ export const VoiceListeningSheet: React.FC<VoiceListeningSheetProps> = ({
       }
       setTranscript('');
       setVoiceState('idle');
+      setMicStatus('checking');
       return;
     }
 
+    let cancelled = false;
     voiceEngine.setTracks(tracks);
     voiceEngine.setHandsFreeMode(handsFreeMode);
 
     voiceEngine.setup(
       (text, isFinal) => {
+        if (cancelled) return;
         setTranscript(isFinal ? `“${text}”` : text);
       },
       (cmd) => {
+        if (cancelled) return;
         onCommand(cmd);
         const actionLabels: Record<string, string> = {
           next: 'Next track',
@@ -431,43 +412,26 @@ export const VoiceListeningSheet: React.FC<VoiceListeningSheetProps> = ({
         setTranscript('');
       },
       (err) => {
-        onShowToast(err, 'error');
-        if (err.toLowerCase().includes('denied')) {
-          onClose();
+        if (cancelled) return;
+        if (err.toLowerCase().includes('denied') || err.toLowerCase().includes('permission')) {
+          setMicStatus('permission_needed');
         }
+        onShowToast(err, 'error');
       },
-      (state) => setVoiceState(state),
+      (state) => {
+        if (!cancelled) setVoiceState(state);
+      },
       (_fullPhrase, queryAfterWake) => {
-        // Wake-word detected! If there's an immediate query in the same breath, execute it directly
         if (queryAfterWake && queryAfterWake.length > 2) {
           // Handled via standard parseCommand
         }
       }
     );
 
-    if (!VoiceCommandEngine.isSupported()) {
-      onShowToast('Voice recognition is not supported on this device', 'error');
-      onClose();
-      return;
-    }
-
-    voiceEngine.start();
-
-    // Conversational prompt on launch if opened freshly
-    if (!hasSpokenPromptRef.current) {
-      hasSpokenPromptRef.current = true;
-      voiceEngine.pauseListeningForSpeech();
-      speakPrompt(
-        'Kya sunna chahte ho?',
-        () => setVoiceState('speaking'),
-        () => {
-          voiceEngine.resumeListeningAfterSpeech();
-          setVoiceState('listening');
-        }
-      );
-    }
+    void startVoiceCapture();
 
     return () => {
+      cancelled = true;
       if (!handsFreeMode) {
         voiceEngine.stop();
       }
@@ -561,24 +525,42 @@ export const VoiceListeningSheet: React.FC<VoiceListeningSheetProps> = ({
           ))}
         </div>
 
-        {/* Centered Typography: Status Label with Pulsing Dot */}
-        <div className="flex items-center justify-center gap-2 pt-1">
-          <span
-            className="w-2.5 h-2.5 rounded-full shrink-0 shadow-[0_0_12px_#6D28D9]"
-            style={{
-              backgroundColor: voiceState === 'error' ? '#EF4444' : '#6D28D9',
-              animation:
-                voiceState === 'listening'
-                  ? 'pulse 1.3s cubic-bezier(0.4, 0, 0.6, 1) infinite'
-                  : 'none',
-            }}
-          />
-          <span
-            className="text-[11px] font-bold tracking-[0.2em] uppercase"
-            style={{ color: '#A855F7' }}
-          >
-            {statusLabel}
-          </span>
+        {/* Centered Typography: Status Label with Pulsing Dot + Live Mic Confirmation */}
+        <div className="flex flex-col items-center justify-center gap-1 pt-1">
+          <div className="flex items-center justify-center gap-2">
+            <span
+              className="w-2.5 h-2.5 rounded-full shrink-0 shadow-[0_0_12px_#6D28D9]"
+              style={{
+                backgroundColor:
+                  micStatus === 'permission_needed' || voiceState === 'error'
+                    ? '#EF4444'
+                    : '#6D28D9',
+                animation:
+                  voiceState === 'listening'
+                    ? 'pulse 1.3s cubic-bezier(0.4, 0, 0.6, 1) infinite'
+                    : 'none',
+              }}
+            />
+            <span
+              className="text-[11px] font-bold tracking-[0.2em] uppercase"
+              style={{ color: '#A855F7' }}
+            >
+              {statusLabel}
+            </span>
+          </div>
+
+          {micStatus === 'permission_needed' ? (
+            <button
+              onClick={() => void startVoiceCapture()}
+              className="mt-1 px-3 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/40 active:scale-95 transition-transform"
+            >
+              Permission needed • Tap to grant mic
+            </button>
+          ) : (
+            <span className="text-[11px] font-medium tracking-wide text-emerald-400/90">
+              {micStatus === 'ready' ? 'Mic Ready • Speak now' : 'Initializing mic...'}
+            </span>
+          )}
         </div>
 
         {/* Centered Bold Speech Transcript or Action Feedback */}

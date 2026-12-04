@@ -9,6 +9,8 @@
  * - Comprehensive natural English & Hinglish command dictionary
  */
 
+import { Capacitor, PluginListenerHandle } from '@capacitor/core';
+import { SpeechRecognition as NativeSpeechRecognition } from '@capacitor-community/speech-recognition';
 import { Track } from '../types';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -437,6 +439,10 @@ export function speakPrompt(
 
 export class VoiceCommandEngine {
   private recognition: SpeechRecognition | null = null;
+  private nativeHandles: PluginListenerHandle[] = [];
+  private latestNativeTranscript = '';
+  private finalizeTimer: ReturnType<typeof setTimeout> | null = null;
+  private isStartingNative = false;
   private onTranscript: TranscriptCallback = () => {};
   private onCommand: CommandCallback = () => {};
   private onError: ErrorCallback = () => {};
@@ -449,11 +455,36 @@ export class VoiceCommandEngine {
   private restartTimeout: ReturnType<typeof setTimeout> | null = null;
   private currentLang: string = 'en-IN';
 
+  static isNative(): boolean {
+    return Capacitor.isNativePlatform();
+  }
+
   static isSupported(): boolean {
+    if (Capacitor.isNativePlatform()) {
+      return true;
+    }
     return typeof window !== 'undefined' && !!(
       (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition ||
       (window as unknown as { webkitSpeechRecognition?: unknown }).webkitSpeechRecognition
     );
+  }
+
+  async requestPermission(): Promise<'granted' | 'denied' | 'unsupported'> {
+    if (Capacitor.isNativePlatform()) {
+      try {
+        const { available } = await NativeSpeechRecognition.available();
+        if (!available) return 'unsupported';
+
+        let perm = await NativeSpeechRecognition.checkPermissions();
+        if (perm.speechRecognition !== 'granted') {
+          perm = await NativeSpeechRecognition.requestPermissions();
+        }
+        return perm.speechRecognition === 'granted' ? 'granted' : 'denied';
+      } catch {
+        return 'denied';
+      }
+    }
+    return VoiceCommandEngine.isSupported() ? 'granted' : 'unsupported';
   }
 
   setup(
@@ -478,8 +509,155 @@ export class VoiceCommandEngine {
     this.handsFreeMode = enabled;
   }
 
+  private async clearNativeListeners(): Promise<void> {
+    for (const handle of this.nativeHandles) {
+      try {
+        await handle.remove();
+      } catch {
+        // ignore
+      }
+    }
+    this.nativeHandles = [];
+  }
+
+  private async beginNativeUtterance(): Promise<void> {
+    if (!this.isRunning || this.isTemporarilyPaused) return;
+    this.latestNativeTranscript = '';
+
+    try {
+      await NativeSpeechRecognition.start({
+        language: this.currentLang,
+        maxResults: 3,
+        partialResults: true,
+        popup: false,
+      });
+    } catch (err) {
+      const msg = String((err as Error)?.message || err || '').toLowerCase();
+      if (msg.includes('permission') || msg.includes('insufficient')) {
+        this.isRunning = false;
+        this.onError('Microphone permission denied');
+        this.onStateChange('error');
+        return;
+      }
+      if ((msg.includes('language') || msg.includes('not supported')) && this.currentLang !== 'en-US') {
+        this.currentLang = 'en-US';
+      }
+      if (this.isRunning && !this.isTemporarilyPaused) {
+        if (this.restartTimeout !== null) clearTimeout(this.restartTimeout);
+        this.restartTimeout = setTimeout(() => {
+          if (this.isRunning && !this.isTemporarilyPaused) {
+            void this.beginNativeUtterance();
+          }
+        }, 450);
+      }
+    }
+  }
+
+  private async startNative(): Promise<void> {
+    if (this.isRunning || this.isStartingNative) return;
+    this.isStartingNative = true;
+
+    const perm = await this.requestPermission();
+    if (perm === 'unsupported') {
+      this.isStartingNative = false;
+      this.onError('Speech recognition is not available on this device.');
+      this.onStateChange('error');
+      return;
+    }
+    if (perm === 'denied') {
+      this.isStartingNative = false;
+      this.onError('Microphone permission denied');
+      this.onStateChange('error');
+      return;
+    }
+
+    await this.clearNativeListeners();
+
+    this.isRunning = true;
+    this.isStartingNative = false;
+    this.onStateChange('listening');
+
+    try {
+      const partialHandle = await NativeSpeechRecognition.addListener(
+        'partialResults',
+        (data: { matches: string[] }) => {
+          if (this.isTemporarilyPaused) return;
+          const text = (data.matches?.[0] || '').trim();
+          if (!text) return;
+
+          this.latestNativeTranscript = text;
+          this.onTranscript(text, false);
+          this.onStateChange('listening');
+
+          const activeLower = text.toLowerCase();
+          for (const pattern of WAKE_PATTERNS) {
+            if (activeLower.includes(pattern)) {
+              const afterWake = activeLower.split(pattern)[1]?.trim() || '';
+              this.onWakeWord(activeLower, afterWake);
+              break;
+            }
+          }
+        }
+      );
+
+      const stateHandle = await NativeSpeechRecognition.addListener(
+        'listeningState',
+        (data: { status: 'started' | 'stopped' }) => {
+          if (data.status === 'started') {
+            if (!this.isTemporarilyPaused) {
+              this.onStateChange('listening');
+            }
+            return;
+          }
+
+          if (data.status === 'stopped') {
+            if (this.finalizeTimer !== null) clearTimeout(this.finalizeTimer);
+            this.finalizeTimer = setTimeout(() => {
+              if (!this.isTemporarilyPaused && this.latestNativeTranscript) {
+                const finalText = this.latestNativeTranscript;
+                this.latestNativeTranscript = '';
+                this.onTranscript(finalText, true);
+                this.onStateChange('processing');
+
+                const cmd = parseCommand(finalText, this.tracks);
+                if (cmd) {
+                  this.onCommand(cmd);
+                }
+
+                setTimeout(() => {
+                  if (this.isRunning && !this.isTemporarilyPaused) {
+                    this.onStateChange('listening');
+                  }
+                }, 900);
+              }
+
+              if (this.isRunning && !this.isTemporarilyPaused) {
+                if (this.restartTimeout !== null) clearTimeout(this.restartTimeout);
+                this.restartTimeout = setTimeout(() => {
+                  if (this.isRunning && !this.isTemporarilyPaused) {
+                    void this.beginNativeUtterance();
+                  }
+                }, 250);
+              }
+            }, 150);
+          }
+        }
+      );
+
+      this.nativeHandles = [partialHandle, stateHandle];
+    } catch {
+      // ignore listener setup errors
+    }
+
+    await this.beginNativeUtterance();
+  }
+
   pauseListeningForSpeech(): void {
     this.isTemporarilyPaused = true;
+    if (Capacitor.isNativePlatform()) {
+      NativeSpeechRecognition.stop().catch(() => {});
+      return;
+    }
     if (this.recognition) {
       try {
         this.recognition.abort();
@@ -492,11 +670,20 @@ export class VoiceCommandEngine {
   resumeListeningAfterSpeech(): void {
     this.isTemporarilyPaused = false;
     if (this.isRunning) {
-      this.restart();
+      if (Capacitor.isNativePlatform()) {
+        void this.beginNativeUtterance();
+      } else {
+        this.restart();
+      }
     }
   }
 
   start(): void {
+    if (Capacitor.isNativePlatform()) {
+      void this.startNative();
+      return;
+    }
+
     if (this.isRunning) return;
     if (!VoiceCommandEngine.isSupported()) {
       this.onError('Speech recognition is not supported in this browser.');
@@ -632,6 +819,22 @@ export class VoiceCommandEngine {
       clearTimeout(this.restartTimeout);
       this.restartTimeout = null;
     }
+    if (this.finalizeTimer !== null) {
+      clearTimeout(this.finalizeTimer);
+      this.finalizeTimer = null;
+    }
+    this.isRunning = false;
+    this.isStartingNative = false;
+    this.isTemporarilyPaused = false;
+    this.latestNativeTranscript = '';
+
+    if (Capacitor.isNativePlatform()) {
+      NativeSpeechRecognition.stop().catch(() => {});
+      void this.clearNativeListeners();
+      this.onStateChange('idle');
+      return;
+    }
+
     if (this.recognition) {
       try {
         this.recognition.stop();
@@ -640,7 +843,6 @@ export class VoiceCommandEngine {
       }
       this.recognition = null;
     }
-    this.isRunning = false;
     this.onStateChange('idle');
   }
 
